@@ -492,6 +492,12 @@ React + Vite 멀티 페이지 앱. 기능마다 `<기능>/index.html` + `src/<�
 - 사이트에는 안내 페이지(`photo-saver/`, `src/photo-saver/`)만 둔다. 빌드할 때 `vite.config.js`의 `photoSaverZip`이 `scripts/zip-folder.mjs`로 폴더를 묶어 `photo-saver/photo-saver.zip`에 둔다(개발 서버는 받을 때마다 새로 묶는다).
 - ZIP 안에 폴더를 한 겹 더 두지 않는다. 윈도우 "압축 풀기"는 ZIP 이름으로 폴더를 만들어 풀어서 두 겹이 된다.
 - 확장 프로그램을 고치면 `manifest.json`의 `version`을 올린다. 안내 페이지가 이 값을 보여 준다(`__PHOTO_SAVER_VERSION__`). 이 값은 서버가 뜰 때 한 번 읽으므로, 개발 서버는 manifest.json이 바뀌면 스스로 다시 뜬다(`photoSaverZip`의 `configureServer`). 사용자는 새 ZIP으로 폴더를 바꾸고 chrome://extensions에서 새로고침한다.
+- 업데이트 파일과 다시 불러오기(1.40.0, 2026-11-30 사용자 요청: 매번 옛 폴더 지우기·받기·압축 풀기·옮기기가 번거롭다). 사용자는 다운로드 폴더에 풀어 문서 폴더 아래의 옛 폴더와 바꿔 왔다.
+  - 폴더 안의 `업데이트.cmd`(한 줄. 줄 하나를 통째로 읽고 돌아서 도중에 파일이 바뀌어도 된다. 한글을 넣지 않는다)가 같은 폴더의 `update.ps1`을 `-ExecutionPolicy Bypass`로 돌린다. 둘 다 ZIP에 들어가 어느 경로에 풀었든 자기 폴더(`$PSScriptRoot`)를 바꾼다.
+  - `update.ps1`: 그 폴더의 manifest 이름이 "페이지 도우미"인지 보고, 사이트의 ZIP을 임시 폴더에 받아 풀고(이름 확인), 판이 같으면 그만둔다. 새 파일을 덮어쓰고 새 판에 없는 파일과 빈 폴더를 지운다. 폴더 자체는 지우지 않아 경로가 그대로다(크롬의 확장 프로그램 id와 설정이 남는다). 윈도우 PowerShell 5.1이 한글을 읽도록 UTF-8 BOM·CRLF로 둔다. 고칠 때도 BOM을 지킨다.
+  - 창 맨 위 "다시 불러오기"는 `chrome.runtime.reload()`다(압축을 푼 확장 프로그램은 폴더의 파일을 다시 읽는다). 마우스를 올리면 지금 판이 보인다. 창은 닫힌다.
+  - 확장 프로그램이 스스로 새 파일을 받아 자기 폴더에 쓰는 것은 크롬이 허락하지 않는다. 사이트의 새 판을 알리는 기능은 만들지 않았다.
+  - 확인하지 못한 것: 윈도우에서 실제로 돌리기(이 맥에는 PowerShell이 없다), 회사 PC 정책이 .cmd·PowerShell을 막는지, 처음 열 때의 보안 경고.
 - 권한은 `activeTab`·`scripting`·`downloads`·`offscreen`·`sidePanel`·`storage`·`contextMenus`·`clipboardRead`와 host `<all_urls>`다 (`sidePanel`·`storage`는 1.10.0 사이드바부터, `contextMenus`는 1.13.0 링크 오른쪽 클릭부터). `clipboardRead`는 1.23.0 복사한 글로부터다. 오른쪽 클릭 풀기(1.19.0), 숨기기(1.20.0), 구글 검색(1.21.0), 주소 열기(1.22.0), 색 찍기(1.31.0)는 이미 있는 `scripting`·`contextMenus`·`<all_urls>`로 해서 권한을 늘리지 않았다.
   - `<all_urls>`는 이어 붙이기 때문이다(1.1부터). 사진은 대개 다른 주소(pstatic.net 등)에 있어 사진을 직접 받아 읽으려면 그 주소의 권한이 있어야 한다. 페이지는 툴바 버튼을 누를 때만 읽는다. 1.20.0부터는 숨기기 때문에 모든 웹 페이지에 오른쪽 클릭한 자리만 기억하는 작은 콘텐츠 스크립트(`hide-watch.js`)가, 1.24.0부터는 고른 글 옆 단추(`select-button.js`)도 늘 들어간다.
   - 1.0은 activeTab만 써서 다른 사이트의 iframe은 크롬이 건너뛰었다. 지금은 `<all_urls>`라 다 들어가지므로, 팝업이 맨 위 페이지와 같은 사이트의 프레임만 쓴다(`names.js`의 `siteOf`: 도메인 뒤쪽 두 마디, co.kr 같은 나라 도메인은 세 마디. 공개 접미사 목록 없이 어림으로 정한다).

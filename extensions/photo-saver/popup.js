@@ -720,6 +720,10 @@ async function init() {
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === "job") showJob(message.job);
   });
+  // 다시 불러오기: 압축을 푼 폴더로 설치한 확장 프로그램은 이것으로 폴더의 파일을 다시 읽는다 (chrome://extensions의 새로고침과 같다).
+  // 업데이트.cmd로 파일을 바꾼 뒤 누른다 (2026-11-30 사용자 요청, 1.40.0). 창은 닫힌다
+  $("reloadSelf").title += ` (지금 ${chrome.runtime.getManifest().version})`;
+  $("reloadSelf").addEventListener("click", () => chrome.runtime.reload());
   // 팝업에는 "사이드바로 열기", 사이드바에는 "팝업으로 돌아가기"
   $("openPanel").hidden = inPanel;
   $("openPopup").hidden = !inPanel;
