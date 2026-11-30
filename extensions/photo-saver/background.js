@@ -1008,7 +1008,7 @@ async function openTabs(urls, tabId, gap) {
   return { opened };
 }
 
-// 탭을 연 때를 적어 둔다 (탭 번호 → 시각). 열린 탭 받기의 "연 뒤 기다리기"(1.35.0)가 이 확장 프로그램이 연 탭을 알아본다. 한 시간 지난 것은 버린다
+// 탭을 연 때를 적어 둔다 (탭 번호 → 시각). 열린 탭 받기의 "다 뜬 뒤 기다리기"가 다 뜬 때를 모를 때 이 확장 프로그램이 연 탭을 알아본다. 한 시간 지난 것은 버린다
 let markQueue = Promise.resolve();
 function markOpened(tabId) {
   const mark = async () => {

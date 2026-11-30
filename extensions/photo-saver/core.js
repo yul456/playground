@@ -2,7 +2,7 @@
 // 옵션은 확장 프로그램 페이지의 localStorage에 둔다 (창과 열린 탭 받기 화면이 같은 저장소를 본다. 서비스 워커는 못 읽는다)
 import { collectImages, collectLinks, collectVideos } from "./collect.js";
 import { SPLIT_MODES } from "./imageInfo.js";
-import { extFromMime, extFromUrl, imageName, siteOf, validName } from "./names.js";
+import { extFromMime, extFromUrl, imageName, siteOf } from "./names.js";
 
 // 꾸밈 그림은 처음엔 체크를 꺼 둔다 (창에서는 "꾸밈 그림 숨기기"가 켜져 있으면 목록에서도 숨긴다).
 // 페이지 위쪽 메뉴의 아이콘이 수십 개라 숨기지 않으면 본문 사진이 한참 아래에 나온다.
@@ -32,11 +32,13 @@ export const DEFAULT_JPG_QUALITY = 95;
 export const OPEN_MAX = 50;
 // 탭을 여러 개 열 때 탭 사이의 간격(초). "탭으로 열기"와 열린 탭 받기가 주소로 더한 페이지를 미리 열 때 쓴다 (1.35.0, 2026-11-27).
 // 사용자가 처음엔 기본 0으로 두고 필요할 때 넣자고 했다가 기본값은 나에게 맡겼다. 0.5초로 정했다(내 판단): 50개를 열면 25초 걸리지만,
-// 한 사이트에 수십 개를 한꺼번에 요청해 막히거나 PC가 버거워지는 것을 줄인다. 0.1·0.2초는 1.37.0에서 사용자 요청으로 더했다
-export const OPEN_GAPS = [0, 0.1, 0.2, 0.3, 0.5, 1, 2];
+// 한 사이트에 수십 개를 한꺼번에 요청해 막히거나 PC가 버거워지는 것을 줄인다. 0.1·0.2초는 1.37.0에서 사용자 요청으로 더했고, 1.38.0에서 사용자가 0·0.1·0.2·0.5·1초로 정했다
+export const OPEN_GAPS = [0, 0.1, 0.2, 0.5, 1];
 export const DEFAULT_OPEN_GAP = 0.5;
-// 열린 탭 받기에서 탭을 연 지 이만큼(초) 지난 뒤에 받는다 (1.35.0. 임시 그림을 나중에 진짜 사진으로 바꾸는 사이트에 쓴다). 0이면 기다리지 않는다
-export const OPEN_WAITS = [0, 3, 5, 10, 20, 30];
+// 다 뜬 뒤 기다리기: 열린 탭 받기에서 탭이 다 뜬 지 이만큼(초) 지난 뒤에 받는다 (임시 그림을 나중에 진짜 사진으로 바꾸는 사이트에 쓴다). 0이면 기다리지 않는다.
+// 1.35.0~1.37.x는 "연 뒤 기다리기"로 탭을 연 때부터 셌다. 1.38.0에서 사용자 요청으로 다 뜬 때부터 센다.
+// 목록은 1.38.0에서 사용자가 정했다
+export const OPEN_WAITS = [0, 1, 2, 5, 10, 15, 20, 30];
 
 const SETTINGS_KEY = "settings";
 // 빼 둔 파일 이름. 받기를 누를 때 직접 끈 사진의 이름을 넣고, 다시 켜고 받으면 뺀다. 넣은 차례대로 두고 오래된 것부터 버린다
@@ -55,8 +57,7 @@ export function loadSettings() {
   // tooLong: JPG 한 장에 담기에 너무 길 때 (split 여러 장으로 · png PNG 한 장), splitMode: 나누는 방법 (even 균등하게 · max 최대 + 나머지)
   // closeTabs: 열린 탭 받기에서 다 받은 탭을 닫을지
   // showPage: 열린 탭 받기에서 받기 전에 탭을 앞에 띄워 내려 볼지 (on 내려 보기 · off 안 함).
-  // 1.27.0~1.28.0은 showPages(켬·끔, 기본 켬)였고 켠 것이 지금의 slow다. 1.29.x는 fast(빠르게)·slow(천천히)·off였다.
-  // 1.30.0에서 fast와 slow를 하나(on)로 합쳤다. 끈 것(showPages false, off)만 off이고 나머지는 모두 on으로 옮긴다
+  // 전 판의 값(showPages, fast, slow)은 옮기지 않고 기본값으로 한다 (1.38.0. CLAUDE.md "반드시 지킬 것")
   const fallback = {
     hideDecor: true,
     mode: "files",
@@ -71,7 +72,7 @@ export function loadSettings() {
     showPage: SHOW_PAGE[0],
     // 열린 탭 받기가 끝나면 소리로 알릴지 (1.30.0)
     doneSound: true,
-    // 탭을 여러 개 열 때 탭 사이의 간격(초)과, 연 지 이만큼 지난 뒤에 받기(초) (1.35.0. OPEN_GAPS·OPEN_WAITS)
+    // 탭을 여러 개 열 때 탭 사이의 간격(초)과, 다 뜬 지 이만큼 지난 뒤에 받기(초) (1.35.0, 1.38.0. OPEN_GAPS·OPEN_WAITS)
     openGap: DEFAULT_OPEN_GAP,
     openWait: 0,
     // 열린 탭 받기에서 받지 못한 페이지를 끝에 한 번 더 받아 볼지 (1.36.0)
@@ -92,9 +93,7 @@ export function loadSettings() {
     if (!OPEN_GAPS.includes(saved.openGap)) saved.openGap = fallback.openGap;
     if (!OPEN_WAITS.includes(saved.openWait)) saved.openWait = fallback.openWait;
     saved.retryFailed = saved.retryFailed !== false;
-    if (saved.showPages === false) saved.showPage = "off";
-    else if (!SHOW_PAGE.includes(saved.showPage)) saved.showPage = fallback.showPage;
-    delete saved.showPages;
+    if (!SHOW_PAGE.includes(saved.showPage)) saved.showPage = fallback.showPage;
     return saved;
   } catch {
     return fallback;
@@ -123,8 +122,7 @@ export function updateSettings(into, patch) {
 export function loadRules() {
   try {
     const list = JSON.parse(localStorage.getItem(RULES_KEY) ?? "[]");
-    // 지금 기준으로 맞춰 볼 수 없는 옛 이름은 버린다 (names.js의 validName)
-    return new Set(Array.isArray(list) ? list.filter((name) => typeof name === "string" && validName(name)) : []);
+    return new Set(Array.isArray(list) ? list.filter((name) => typeof name === "string") : []);
   } catch {
     return new Set();
   }

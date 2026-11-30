@@ -19,7 +19,8 @@ export function readSettings(saved) {
   if (!MODES.includes(value.mode)) value.mode = DEFAULT_SETTINGS.mode;
   if (!Object.hasOwn(AMOUNTS, value.amount)) value.amount = DEFAULT_SETTINGS.amount;
   const every = Number(value.every);
-  value.every = Number.isFinite(every) ? Math.min(EVERY_MAX, Math.max(EVERY_MIN, every)) : DEFAULT_SETTINGS.every;
+  // 고를 수 있는 범위를 벗어난 값은 기본값으로 한다 (CLAUDE.md "반드시 지킬 것")
+  value.every = Number.isFinite(every) && every >= EVERY_MIN && every <= EVERY_MAX ? every : DEFAULT_SETTINGS.every;
   if (!FORMATS.includes(value.format)) value.format = DEFAULT_SETTINGS.format;
   if (!JPG_QUALITIES.includes(value.quality)) value.quality = DEFAULT_SETTINGS.quality;
   return { mode: value.mode, amount: value.amount, every: value.every, format: value.format, quality: value.quality };

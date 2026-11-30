@@ -8,8 +8,6 @@ import { patternsFor, siteKey } from "./unlock-sites.js";
 
 export { siteKey };
 export const HIDE_KEY = "hideRules";
-// "숨길 곳 고르기"의 "이 사이트에서 늘 숨기기" 칸 (고르는 동안 페이지의 안내 줄에서 바꾼다)
-export const HIDE_REMEMBER = "hideRemember";
 export const HIDE_SITE_MAX = 200;
 export const HIDE_SITES_MAX = 500;
 const SCRIPT_ID = "hide-core";

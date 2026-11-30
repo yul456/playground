@@ -14,6 +14,7 @@
   const core = self.__photoSaverHide;
   if (!core) return;
   const UI = "photo-saver-ui";
+  // "이 사이트에서 늘 숨기기" 칸을 기억하는 chrome.storage.local 열쇠 (페이지에 넣는 스크립트라 모듈을 가져다 쓰지 못해 여기 적는다)
   const REMEMBER = "hideRemember";
   const top = core.top;
   const BLOCK = ["mousedown", "mouseup", "click", "dblclick", "auxclick", "pointerdown", "pointerup", "submit"];

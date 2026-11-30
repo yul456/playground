@@ -77,9 +77,6 @@ export function imageName(url) {
   }
 }
 
-// 지금 기준으로 맞춰 볼 수 있는 이름인가. 1.1.0은 확장자 없는 주소도 끝 부분만 기억했다("128"). 그런 이름은 버린다
-export const validName = (name) => IMAGE_EXT.test(name) || name.startsWith("//");
-
 // 주소(또는 출처)가 속한 사이트. 페이지 안의 틀(iframe)이 같은 사이트의 것인지 볼 때 쓴다.
 // 도메인의 뒤쪽 두 마디(map.naver.com → naver.com)이고, 나라 도메인에서 둘째 마디가 흔한 분류 이름이면
 // 세 마디다(shop.example.co.kr → example.co.kr). 공개 접미사 목록(PSL) 없이 어림으로 정한다.

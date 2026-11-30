@@ -130,6 +130,9 @@ html.panel .link-groups { max-height: 50vh; }
 .link-tag { flex: none; color: var(--muted); font-size: 11px; }
 .links input[type="checkbox"] { flex: none; margin: 0; accent-color: var(--accent); }
 .links-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+/* 링크 단추 아래 줄: 거꾸로 | 간격. 사이에 세로 선을 그어 나눈다 */
+.links-options { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 4px 0; }
+.links-options > * + * { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--border); }
 .links-note { color: var(--muted); font-size: 12px; }
 .links-note.warn { color: var(--warn); }
 .links-note:empty { display: none; }

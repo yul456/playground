@@ -5,7 +5,7 @@
 // 한꺼번에 모두 열면 PC가 느려지고 사이트에 한꺼번에 접속하게 된다 (1.29.1까지는 차례가 오면 하나씩 열었다).
 // 더한 주소는 확장 프로그램 저장소(queue.js)에 두어 사이드바(링크 고르기·이 페이지 링크)와 오른쪽 클릭 메뉴로도 넣고,
 // 이 화면을 닫았다 열어도 남는다. 받기를 마친 주소는 저장소에서 빼고 이 화면에는 결과와 함께 남긴다.
-// 탭 사이 간격(openGap)과 연 뒤 기다리기(openWait), 사이트별 고르기(renderSites), 못 받은 사진만 다시 받기(retryRow)
+// 탭 사이 간격(openGap)과 다 뜬 뒤 기다리기(openWait), 사이트별 고르기(renderSites), 못 받은 사진만 다시 받기(retryRow)
 import { describeUrls, listUrls, rangeUrls, showUrl } from "./addresses.js";
 import { OPENED_KEY, OPENING_KEY, QUEUE_MAX, loadQueue, queueAdd, queueRemove, queueReorder, watchQueue } from "./queue.js";
 import {
@@ -80,7 +80,7 @@ let setsUi = null; // 설정 세트 고르는 줄 (sets.js)
 // 탭이 다 뜬 때 (이 화면이 열려 있는 동안 본 것만 안다). 탭 번호 → 시각
 const loadedAt = new Map();
 // 탭을 연 때 (탭 번호 → 시각): 이 화면이 연 탭과, 이 화면이 열려 있는 동안 이 창에 새로 열린 탭.
-// 확장 프로그램 창의 "탭으로 열기"가 연 탭은 서비스 워커가 세션 저장소(OPENED_KEY)에 적어 둔다. "연 뒤 기다리기"(1.35.0)가 쓴다
+// 확장 프로그램 창의 "탭으로 열기"가 연 탭은 서비스 워커가 세션 저장소(OPENED_KEY)에 적어 둔다. "다 뜬 뒤 기다리기"가 다 뜬 때를 모를 때 쓴다
 const createdAt = new Map();
 // 이 화면이 마지막으로 탭을 연 때 (탭 사이 간격을 지키려고)
 let lastOpenAt = 0;
@@ -737,12 +737,17 @@ async function runTab(row) {
     const opened = row.added ? await openAdded(row) : false;
     if (!opened) setState(row, "사진 찾는 중", "now");
     const loaded = await ensureLoaded(row.tabId);
-    // 연 뒤 기다리기 (옵션 openWait, 1.35.0): 탭을 연 지 이만큼 지나야 받는다. 임시 그림을 시간이 지나야 진짜 사진으로 바꾸는 사이트가 있다
+    // 다 뜬 뒤 기다리기 (옵션 openWait): 탭이 다 뜬 지 이만큼 지나야 받는다. 임시 그림을 시간이 지나야 진짜 사진으로 바꾸는 사이트가 있다.
+    // 1.38.0(사용자 요청): 전에는 탭을 연 때부터 세서 로드가 느린 페이지는 기다림이 줄었다. 다 뜬 때(loadedAt)는 이 화면이 열려 있는 동안
+    // 본 것만 안다. 방금 다 뜬 것을 기다렸는데 아직 그 소식이 오지 않았으면 지금을, 모르면(이 화면을 열기 전에 다 뜬 탭) 연 때를 쓴다
+    // (탭으로 열기로 연 탭. 직접 연 지 오래된 탭은 둘 다 몰라서 기다리지 않는다)
     const wait = (settings.openWait ?? 0) * 1000;
-    const at = wait ? await openedAt(row.tabId) : null;
-    if (at && at + wait > Date.now()) {
-      setState(row, `연 지 ${settings.openWait}초가 지나기를 기다리는 중`, "now");
-      await sleep(at + wait - Date.now());
+    if (wait) {
+      const at = loadedAt.get(row.tabId) ?? (loaded.fresh ? Date.now() : await openedAt(row.tabId));
+      if (at && at + wait > Date.now()) {
+        setState(row, `다 뜬 뒤 ${settings.openWait}초를 기다리는 중`, "now");
+        await sleep(at + wait - Date.now());
+      }
     }
     setState(row, "사진 찾는 중", "now");
     const recent = Date.now() - (loadedAt.get(row.tabId) ?? 0) < RECENT_MS;
@@ -1210,7 +1215,7 @@ async function init() {
   $("doneSound").addEventListener("change", () => updateSettings(settings, { doneSound: $("doneSound").checked }));
   $("retryFailed").checked = settings.retryFailed;
   $("retryFailed").addEventListener("change", () => updateSettings(settings, { retryFailed: $("retryFailed").checked }));
-  // 탭 열기 (1.35.0): 탭 사이 간격과 연 뒤 기다리기
+  // 탭 열기 (1.35.0): 탭 사이 간격과 다 뜬 뒤 기다리기
   $("openGap").replaceChildren(...OPEN_GAPS.map((gap) => new Option(`${gap}초`, String(gap))));
   $("openGap").value = String(settings.openGap);
   $("openGap").addEventListener("change", () => updateSettings(settings, { openGap: Number($("openGap").value) }));

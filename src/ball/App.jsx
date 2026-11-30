@@ -20,10 +20,10 @@ const MODES = [
 const CONFETTI_MS = 3500;
 const MAX_HISTORY = 100;
 
-// 저장된 중력. 숫자가 아니면 기본값으로, 고를 수 있는 범위를 벗어나면 가까운 끝 값으로 한다
+// 저장된 중력. 숫자가 아니거나 고를 수 있는 범위를 벗어나면 기본값으로 한다 (없어진 값은 기본값으로: CLAUDE.md "반드시 지킬 것")
 function gravityOf(value) {
-  if (!Number.isFinite(value)) return GRAVITY;
-  return Math.min(MAX_GRAVITY, Math.max(MIN_GRAVITY, Math.round(value)));
+  if (!Number.isFinite(value) || value < MIN_GRAVITY || value > MAX_GRAVITY) return GRAVITY;
+  return Math.round(value);
 }
 
 function load() {

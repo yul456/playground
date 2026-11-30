@@ -5,7 +5,7 @@
 export const QUEUE_KEY = "addedPages";
 // 세션 저장소(chrome.storage.session, 브라우저를 끌 때까지)의 이름 (1.35.0).
 // OPENING_KEY: 서비스 워커가 "탭으로 열기"로 탭을 여는 중이면 { token, windowId, now(지금 여는 탭이 몇째인지), total, at }. 열린 탭 받기의 받기 단추가 "탭 여는 중"을 보인다
-// OPENED_KEY: 서비스 워커가 연 탭과 연 때 { 탭 번호: 시각 }. 열린 탭 받기의 "연 뒤 기다리기"가 쓴다
+// OPENED_KEY: 서비스 워커가 연 탭과 연 때 { 탭 번호: 시각 }. 열린 탭 받기의 "다 뜬 뒤 기다리기"가 다 뜬 때를 모를 때 쓴다
 export const OPENING_KEY = "openingTabs";
 export const OPENED_KEY = "openedTabs";
 // 목록에 둘 수 있는 주소 수
