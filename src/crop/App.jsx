@@ -26,6 +26,7 @@ import {
 } from "./rules.js";
 import { fitAt, trimMargins } from "./regions.js";
 import Thumb from "./Thumb.jsx";
+import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder, pickSaveFolder } from "../shared/folderAccess.js";
 
 const SIDE_LABELS = { top: "위", bottom: "아래", left: "왼쪽", right: "오른쪽" };
 // 크기마다의 자를 곳이 어디서 왔는지 (고르는 칸 아래에 알린다)
@@ -37,7 +38,6 @@ const SNAP_PIXELS = 40_000_000;
 
 const reader = (blob) => async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer());
 const isImage = (name) => IMAGE_NAME.test(name) && !name.startsWith(".");
-const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
 function loadSettings() {
   try {
@@ -109,8 +109,10 @@ async function eachLimit(list, limit, work) {
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings);
-  // 고른 것: { kind: folder(폴더를 골라 그 폴더에 저장할 수 있다) · files(고른 사진, 저장할 때 폴더를 묻는다), name, dir, startIn }
+  // 고른 것: { kind: folder(폴더를 골라 그 폴더에 저장할 수 있다. writable이 아니면 다운로드) · files(고른 사진, 저장할 때 폴더를 묻는다), name, dir, writable, startIn }
   const [source, setSource] = useState(null);
+  // 쓰기를 막아 둔 브라우저인지 (알게 되면 폴더는 읽기로만 열고 결과는 다운로드로 받는다. shared/folderAccess.js)
+  const [writeBlocked, setWriteBlocked] = useState(false);
   const [photos, setPhotos] = useState([]);
   // 크기마다의 자를 곳과 그 값이 어디서 왔는지
   const [crops, setCrops] = useState({});
@@ -264,16 +266,22 @@ export default function App() {
       folderInput.current.click();
       return;
     }
-    let dir;
-    try {
-      dir = await window.showDirectoryPicker({ id: "crop", startIn: "pictures", mode: "readwrite" });
-    } catch (err) {
-      if (err.name !== "AbortError") setNotice(`폴더를 열지 못했습니다. ${err.message}`);
+    const chosen = await chooseFolder({ id: "crop", startIn: "pictures", blocked: writeBlocked });
+    if (chosen.cancelled) return; // 고르지 않고 닫음
+    if (chosen.blocked) {
+      setWriteBlocked(true);
+      setNotice(WRITE_BLOCKED_NOTE);
       return;
     }
+    if (chosen.error) {
+      setNotice(`폴더를 열지 못했습니다. ${chosen.error.message}`);
+      return;
+    }
+    const { dir } = chosen;
     const entries = [];
     for await (const entry of dir.values()) if (entry.kind === "file") entries.push({ name: entry.name, handle: entry });
-    open(entries, { kind: "folder", name: dir.name, dir });
+    // 쓰기가 막혀 읽기로만 연 폴더(writable false)는 저장할 때 다운로드로 받는다
+    open(entries, { kind: "folder", name: dir.name, dir, writable: chosen.writable });
   }
 
   async function pickFiles() {
@@ -474,14 +482,13 @@ export default function App() {
     if (!chosen.length) return;
     // 고른 사진의 폴더에는 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 그 폴더를 그대로 고르면 원본이 있는 곳이다.
     // 이 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
-    let base = source.kind === "folder" ? source.dir : null;
-    if (!base && canPickFolder()) {
-      try {
-        base = await window.showDirectoryPicker({ id: "crop-save", startIn: source.startIn ?? "pictures", mode: "readwrite" });
-      } catch (err) {
-        if (err.name === "AbortError") return; // 고르지 않고 닫음
-        base = null; // 쓰기를 막아 둔 브라우저 등은 다운로드로 받는다
-      }
+    // 쓰기를 막아 둔 브라우저면 묻지 않고 다운로드로 받는다 (shared/folderAccess.js)
+    let base = source.kind === "folder" ? (source.writable ? source.dir : null) : null;
+    if (source.kind !== "folder") {
+      const where = await pickSaveFolder({ id: "crop-save", startIn: source.startIn ?? "pictures", blocked: writeBlocked });
+      if (where.cancelled) return; // 고르지 않고 닫음
+      if (where.blocked) setWriteBlocked(true);
+      base = where.dir ?? null;
     }
     stopRef.current = false;
     setStatus("saving");
@@ -608,6 +615,7 @@ export default function App() {
         : `저장할 때 폴더를 묻고, 거기에 ${example}처럼 저장합니다. 원본이 있는 폴더를 고르면 원본 옆에 저장됩니다.`;
   }
   if (!canPickFolder()) saveWhere = "이 브라우저에서는 다운로드 폴더로 받습니다. 크롬·엣지에서는 고른 폴더에 바로 저장합니다.";
+  else if (writeBlocked || (source?.kind === "folder" && !source.writable)) saveWhere = "이 브라우저는 폴더에 저장하지 못하게 되어 있어 다운로드 폴더로 받습니다.";
 
   let summary = "";
   if (status === "saving" && progress) summary = `${number(progress.done + 1)}/${number(progress.total)} · ${progress.name}`;

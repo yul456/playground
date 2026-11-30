@@ -23,10 +23,10 @@ function readClipboard() {
   return text;
 }
 
-async function run({ jobId, urls, format, quality, split, splitMode }) {
+async function run({ jobId, urls, format, quality, split, splitMode, sameWidth }) {
   const send = (message) => chrome.runtime.sendMessage({ target: "background", jobId, ...message }).catch(() => {});
   try {
-    const result = await stitchImages(urls, (progress) => send({ type: "stitch-progress", ...progress }), { format, quality, split, splitMode });
+    const result = await stitchImages(urls, (progress) => send({ type: "stitch-progress", ...progress }), { format, quality, split, splitMode, sameWidth });
     const { width, height, bytes, count, failed, note } = result;
     // format은 실제로 만든 형식이다 (JPG를 바랐어도 폭이 너무 넓거나, 너무 긴데 나누지 않기로 했으면 png).
     // parts는 장마다의 Blob 주소다. JPG 한 장에 담기에 너무 길면 여러 장으로 나뉘어 온다

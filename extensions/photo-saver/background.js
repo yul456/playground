@@ -335,6 +335,7 @@ async function startStitch(job, urls) {
       quality: job.jpgQuality,
       split: job.split,
       splitMode: job.splitMode,
+      sameWidth: job.sameWidth,
     });
   } catch (err) {
     Object.assign(job.stitch, { state: "failed", error: err?.message || String(err) });
@@ -419,7 +420,7 @@ const cleanGiven = (text) => (typeof text === "string" && text.trim() && text.le
 // 처음엔 "<폴더>_합본"이었는데, 페이지 이름으로 받을 때는 "_합본"을 붙이지 말자고 해서 뺐다
 // stitchFormat: 이어 붙인 그림의 형식(jpg · png). jpg여도 폭이 너무 넓으면 png로 받는다. jpgQuality: JPG 품질(1~100).
 // tooLong: JPG 한 장에 담기에 너무 길 때 split(여러 장으로 나눠 받기) · png(PNG 한 장으로 받기),
-// splitMode: 나누는 방법(even 균등하게 · max 최대 + 나머지)
+// splitMode: 나누는 방법(even 균등하게 · max 최대 + 나머지), sameWidth: 폭이 다른 사진은 이어 붙이지 않기(1.39.0)
 // retryDir·names: 못 받은 사진 다시 받기(1.35.0). 받았던 폴더(retryDir)에 처음 정한 이름(names[i], 확장자 빼고)으로 사진만 따로 받는다.
 // 새 폴더("제목 (2)")를 만들지 않고, 이어 붙이지 않는다
 async function startJob({
@@ -434,6 +435,7 @@ async function startJob({
   jpgQuality = 95,
   tooLong = "split",
   splitMode = "even",
+  sameWidth = false,
   retryDir = "",
   names = null,
 }) {
@@ -468,6 +470,7 @@ async function startJob({
     jpgQuality: Number(jpgQuality) || 95,
     split: tooLong !== "png",
     splitMode: splitMode === "max" ? "max" : "even",
+    sameWidth: sameWidth === true,
     running: true,
     files: withFiles ? { total: urls.length, done: 0, failed: 0, canceled: 0, reasons: {}, missed: [], shownId, percent: null } : null,
     stitch: withStitch
@@ -490,7 +493,7 @@ async function startJob({
           height: 0,
           bytes: 0,
           count: 0,
-          failed: [], // 붙이지 못하고 뺀 사진 { n: 고른 순서 번호, why: "fetch" | "decode" }
+          failed: [], // 붙이지 못하고 뺀 사진 { n: 고른 순서 번호, why: "fetch" | "decode" | "width" }
           error: "",
           canceled: false,
           id: null,

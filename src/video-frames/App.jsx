@@ -8,6 +8,7 @@ import { clockLabel, frameName, uniqueName } from "./names.js";
 import { AMOUNT_LABELS, AMOUNTS, MIN_SCENES, detectScenes, difference, everyTimes } from "./scenes.js";
 import { EVERY_MAX, EVERY_MIN, MAX_FRAMES, readSettings, STORAGE_KEY } from "./settings.js";
 import { captureElement, captureFrame, closeVideo, openVideo, sampleRate, sampleVideo, VideoOpenError } from "./video.js";
+import { canPickFolder, pickSaveFolder } from "../shared/folderAccess.js";
 
 // 영상 장면 뽑기 (사용자 요청, 2026-11-20). 구글 이미지 검색(렌즈)은 영상을 받지 않아서, 영상을 장면 사진으로 만들어 검색하려고 한다.
 // - 자동으로 뽑기: 장면이 바뀔 때마다 한 장(scenes.js) 또는 몇 초마다 한 장
@@ -40,7 +41,6 @@ function loadSettings() {
 }
 
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
 // 그 폴더에 있는 이름들 (소문자)
 async function namesIn(dir) {
@@ -68,6 +68,8 @@ export default function App() {
   settingsRef.current = settings;
   // 고른 영상: { name, size, url(재생기 주소), handle, opening, info: { start, duration, width, height, codec, fps, decodable } }
   const [video, setVideo] = useState(null);
+  // 쓰기를 막아 둔 브라우저인지 (알게 되면 저장할 폴더를 묻지 않고 다운로드로 받는다. shared/folderAccess.js)
+  const [writeBlocked, setWriteBlocked] = useState(false);
   const [notice, setNotice] = useState("");
   const [playable, setPlayable] = useState(true);
   // 장면 찾기: idle · running · done · stopped · failed. progress 0~1
@@ -454,15 +456,11 @@ export default function App() {
     const opened = openedRef.current;
     const list = picked.slice();
     if (!list.length || !video) return;
-    let dir = null;
-    if (canPickFolder()) {
-      try {
-        dir = await window.showDirectoryPicker({ id: "video-frames-save", mode: "readwrite", ...(video.handle ? { startIn: video.handle } : {}) });
-      } catch (err) {
-        if (err?.name === "AbortError") return;
-        dir = null; // 폴더를 고르지 못하는 브라우저면 다운로드로 받는다
-      }
-    }
+    // 저장할 폴더를 묻는다. 폴더를 고르지 못하거나 쓰기를 막아 둔 브라우저면 다운로드로 받는다 (shared/folderAccess.js)
+    const where = await pickSaveFolder({ id: "video-frames-save", startIn: video.handle, blocked: writeBlocked });
+    if (where.cancelled) return;
+    if (where.blocked) setWriteBlocked(true);
+    const dir = where.dir ?? null;
     const { format, quality } = settingsRef.current;
     const type = format === "png" ? "image/png" : "image/jpeg";
     const taken = dir ? await namesIn(dir).catch(() => new Set()) : new Set();
@@ -780,7 +778,7 @@ export default function App() {
           </div>
           <p className="vf-hint">
             영상 원래 크기 그대로 저장합니다. 이름은 영상 이름 뒤에 그 장면의 시각을 붙입니다(예: {frameName(video?.name ?? "영상", 72.5, settings.format)}).
-            {canPickFolder() ? " 저장할 폴더를 한 번 묻습니다. 같은 이름이 있으면 번호를 붙입니다." : " 다운로드 폴더로 받습니다."}
+            {canPickFolder() && !writeBlocked ? " 저장할 폴더를 한 번 묻습니다. 같은 이름이 있으면 번호를 붙입니다." : " 다운로드 폴더로 받습니다."}
           </p>
           {saved && (
             <p className={saved.failed.length ? "vf-notice" : "vf-ok"} role="status">

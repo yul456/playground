@@ -8,6 +8,7 @@ import { cancelJob, runJob } from "./jobs.js";
 import { movePhoto, outputName, partNames, plannedFormat, sortByName, stitchedSize, usable } from "./photos.js";
 import { describe, MADE } from "./progress.js";
 import ResultText from "./ResultText.jsx";
+import { isWriteBlockedError } from "../shared/folderAccess.js";
 
 // 저장 창에 보일 형식
 const SAVE_TYPES = {
@@ -54,8 +55,8 @@ async function freeNames(dir, name, parts) {
 // 직접 고른 사진을 목록 순서대로 한 장으로 붙인다. JPG 한 장에 담기에 너무 길면 사진 사이에서 나눠 여러 장으로 저장한다.
 // photos: 고른 사진(photos.js), setPhotos: 목록을 바꾼다(순서, 잰 크기), onAdd: 사진 더하기, onRemove(id): 사진 빼기,
 // suffix: 이름 뒤에 붙일 말, format·quality: 저장 형식과 JPG 품질, split·splitMode: 너무 긴 묶음을 나눌지와 나누는 방법,
-// canAskWhere: 저장 창을 띄울 수 있는지(크롬·엣지), onRunning(만드는 중인지): 만드는 동안 위쪽 설정을 잠그게 알린다
-export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suffix, format, quality, split, splitMode, canAskWhere, onRunning }) {
+// canAskWhere: 저장 창을 띄울 수 있는지(크롬·엣지, 쓰기가 막히지 않음), onBlocked: 저장 창이 쓰기가 막혀 열리지 않았을 때 알린다(다음부터 묻지 않게), onRunning(만드는 중인지): 만드는 동안 위쪽 설정을 잠그게 알린다
+export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suffix, format, quality, split, splitMode, canAskWhere, onBlocked, onRunning }) {
   const [running, setRunning] = useState(false);
   // { fraction, text }
   const [progress, setProgress] = useState(null);
@@ -175,7 +176,8 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
         }
       } catch (err) {
         if (err.name === "AbortError") return; // 창을 닫음
-        // 창을 띄우지 못하면(파일 쓰기를 막아 둔 브라우저 등) 다운로드로 받는다
+        // 창을 띄우지 못하면(파일 쓰기를 막아 둔 브라우저 등) 다운로드로 받는다. 쓰기가 막힌 것이면 다음부터 묻지 않는다
+        if (isWriteBlockedError(err)) onBlocked?.();
       }
     }
     stopRef.current = false;

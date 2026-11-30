@@ -24,6 +24,7 @@ import { addPhotos, sortByName } from "./photos.js";
 import PickedSection from "./PickedSection.jsx";
 import { describe, MADE } from "./progress.js";
 import ResultText from "./ResultText.jsx";
+import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder } from "../shared/folderAccess.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.stitch.v1";
@@ -49,7 +50,7 @@ const QUALITY_HINTS = {
 
 // 설정: { suffix: 붙일 말(적은 그대로 이름 뒤에 붙는다. 기본은 빈 값), naming: 이름 방식(folders.js NAMINGS),
 //   format: 저장 형식(folders.js FORMATS), quality: JPG 품질, split: 너무 긴 묶음을 JPG 여러 장으로 나눌지(아니면 PNG 한 장),
-//   splitMode: 나누는 방법, used: 전에 만들 때 쓴 붙일 말(새것부터),
+//   splitMode: 나누는 방법, sameWidth: 폭이 다른 사진은 붙이지 않기(폴더 방식만, 처음 값 끔. 규칙은 shared/imageInfo.js의 otherWidths), used: 전에 만들 때 쓴 붙일 말(새것부터),
 //   old: 설정 2판 전에 쓴 붙일 말("_"를 붙여 옮긴 것). 그때 만든 결과는 표시가 없어 이름으로 알아본다 }
 function loadSettings() {
   const settings = {
@@ -59,6 +60,7 @@ function loadSettings() {
     quality: DEFAULT_JPG_QUALITY,
     split: true,
     splitMode: SPLIT_MODES[0],
+    sameWidth: false,
     used: [],
     old: [],
   };
@@ -81,6 +83,7 @@ function loadSettings() {
     if (JPG_QUALITIES.includes(saved?.quality)) settings.quality = saved.quality;
     if (typeof saved?.split === "boolean") settings.split = saved.split;
     if (SPLIT_MODES.includes(saved?.splitMode)) settings.splitMode = saved.splitMode;
+    if (typeof saved?.sameWidth === "boolean") settings.sameWidth = saved.sameWidth;
   } catch {
     // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 기본값으로 시작한다
   }
@@ -88,14 +91,13 @@ function loadSettings() {
 }
 
 // 크롬·엣지는 고른 폴더에 바로 쓸 수 있다(File System Access API). 다른 브라우저는 폴더를 읽기만 한다
-const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
 // 사진 고르기 창에 보일 확장자
 const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".jfif", ".png", ".gif", ".webp", ".bmp", ".avif"];
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings);
-  const { suffix, naming, format, quality, split, splitMode, used, old } = settings;
+  const { suffix, naming, format, quality, split, splitMode, sameWidth, used, old } = settings;
   // 고른 폴더: { name, groups: 하위 폴더 묶음 [{ path, files }], rootFiles: 고른 폴더 바로 안의 사진,
   //   existing: 고른 폴더 바로 안 파일 이름(소문자), marked: 그 가운데 이 화면이 만든 표시가 있는 그림(소문자),
   //   saveDir: 쓸 수 있으면 그 폴더 }
@@ -168,23 +170,22 @@ export default function App() {
       inputRef.current.click();
       return;
     }
-    let dir;
-    try {
-      dir = await window.showDirectoryPicker({ id: "stitch", startIn: "pictures", mode: writeBlocked ? "read" : "readwrite" });
-    } catch (err) {
-      if (err.name === "AbortError") return; // 고르지 않고 닫음
-      if (!writeBlocked && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
-        setWriteBlocked(true);
-        setNotice("이 브라우저는 폴더에 저장하지 못하게 되어 있어 결과를 다운로드 폴더로 받습니다. 폴더를 한 번 더 골라 주세요.");
-      } else {
-        setNotice(`폴더를 열지 못했습니다. ${err.message}`);
-      }
+    const chosen = await chooseFolder({ id: "stitch", startIn: "pictures", blocked: writeBlocked });
+    if (chosen.cancelled) return; // 고르지 않고 닫음
+    if (chosen.blocked) {
+      setWriteBlocked(true);
+      setNotice(WRITE_BLOCKED_NOTE);
       return;
     }
+    if (chosen.error) {
+      setNotice(`폴더를 열지 못했습니다. ${chosen.error.message}`);
+      return;
+    }
+    const { dir } = chosen;
     setStatus("scanning");
     try {
       const scan = await scanDirectory(dir);
-      const writable = !writeBlocked && (await dir.queryPermission?.({ mode: "readwrite" })) === "granted";
+      const { writable } = chosen;
       open(scan, writable ? dir : null);
     } catch (err) {
       setSource(null);
@@ -274,6 +275,7 @@ export default function App() {
 
   const addMorePhotos = () => pickPhotos(true);
   const onPickedRunning = useCallback((value) => setPickedRunning(value), []);
+  const onPickedBlocked = useCallback(() => setWriteBlocked(true), []);
 
   // 묶음 하나를 만든다. 그림을 다 만든 뒤, 고른 폴더에 쓸 수 있으면 거기에 저장하고 아니면 다운로드로 받는다.
   // 고른 폴더에 끝내 저장하지 못한 장은 다운로드로 받고, 까닭(saveError)과 그 장수(fellBack)를 함께 돌려준다.
@@ -281,7 +283,7 @@ export default function App() {
   // 길어서 JPG 여러 장으로 나눴으면 이름에 번호를 붙인다(결과의 names, name은 "첫 이름 ~ 끝 이름").
   // 그렇게 정한 이름이 쓸 수 없는 이름(blocked: 고른 폴더에 있는 다른 파일, 이번에 다른 묶음이 쓰는 이름)이면 번호를 올린다
   async function saveGroup(files, planned, report, blocked) {
-    const made = await runJob(files, { format, quality, split, splitMode }, (p) => report(describe(p)));
+    const made = await runJob(files, { format, quality, split, splitMode, sameWidth }, (p) => report(describe(p)));
     if (made.type !== "done") return made;
     const { parts, ...rest } = made;
     const names = finalNames(planned, made.format, parts.length, blocked);
@@ -470,6 +472,15 @@ export default function App() {
             ))}
           </fieldset>
         )}
+        {/* 폭이 다른 사진은 붙이지 않기 (2026-11-30 사용자 요청. 확장 프로그램과 같은 규칙, 폴더로 붙일 때만) */}
+        {!picked && (
+          <fieldset className="st-naming" disabled={working}>
+            <label title="묶음마다 기준 폭과 1px이라도 다른 사진은 빼고 붙입니다. 기준은 같은 폭인 사진이 절반을 넘으면 그 폭, 아니면 첫 사진의 폭입니다">
+              <input type="checkbox" checked={sameWidth} onChange={(e) => changeSettings({ sameWidth: e.target.checked })} />
+              폭이 다른 사진은 붙이지 않기
+            </label>
+          </fieldset>
+        )}
         <fieldset className="st-naming" disabled={working}>
           <legend>저장 형식</legend>
           {FORMATS.map((f) => (
@@ -554,6 +565,7 @@ export default function App() {
           split={split}
           splitMode={splitMode}
           canAskWhere={typeof window.showSaveFilePicker === "function" && !writeBlocked}
+          onBlocked={onPickedBlocked}
           onRunning={onPickedRunning}
         />
       )}
@@ -636,6 +648,7 @@ export default function App() {
                       {result?.skipped?.length > 0 && (
                         <p className="st-skipped">열지 못해 뺀 사진: {result.skipped.join(", ")}</p>
                       )}
+                      {result?.narrow?.length > 0 && <p className="st-skipped">폭이 달라 뺀 사진: {result.narrow.join(", ")}</p>}
                     </li>
                   );
                 })}

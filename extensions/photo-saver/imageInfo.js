@@ -44,6 +44,20 @@ export function widthProblem(width) {
 // even(균등하게, 기본): 장마다 비슷한 길이로 나눈다. 150,000줄이면 50,000줄쯤씩 세 장
 // max(최대 + 나머지): 앞에서부터 한 장을 가장 긴 높이까지 채우고 나머지는 마지막 장에 담는다. 150,000줄이면 65,500 + 65,500 + 19,000줄쯤
 // 장수는 둘 다 같다(가장 적게). 자르는 자리만 다르다
+// 폭이 다른 사진은 붙이지 않기 (2026-11-30 사용자와 정함. 사진 세로로 붙이기와 확장 프로그램이 함께 쓴다. 규칙을 고칠 때는 여기만 고친다).
+// 기준 폭: 같은 폭인 사진이 절반을 넘으면 그 폭, 아니면(2장이 서로 다름, 2장씩 다름 등) 첫 사진의 폭. 기준과 1px이라도 다르면 뺀다.
+// widths는 붙일 사진들의 폭(붙일 순서). 결과는 사진마다 뺄지(true면 뺀다)
+export function baseWidth(widths) {
+  const counts = new Map();
+  for (const width of widths) counts.set(width, (counts.get(width) ?? 0) + 1);
+  for (const [width, count] of counts) if (count * 2 > widths.length) return width;
+  return widths[0];
+}
+export const otherWidths = (widths) => {
+  const base = baseWidth(widths);
+  return widths.map((width) => width !== base);
+};
+
 export const SPLIT_MODES = ["even", "max"];
 // 화면에 보일 이름과 예 (사진 세로로 붙이기, 사진 형식 바꾸기, 확장 프로그램이 함께 쓴다)
 export const SPLIT_LABELS = { even: "균등하게", max: "최대 + 나머지" };

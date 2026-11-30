@@ -10,6 +10,7 @@ h1 { font-size: 20px; }
 .box .hint.after { margin: 10px 0 0; }
 .box .option { margin: 0; }
 #fileNamesRow[hidden] { display: none; }
+#sameWidthRow[hidden] { display: none; }
 
 /* 탭 목록: 체크박스, 제목, 주소, 오른쪽에 받은 결과 */
 .tabs { margin: 0; padding: 0; list-style: none; }

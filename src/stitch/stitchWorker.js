@@ -1,14 +1,15 @@
 // 사진 묶음 하나를 받아 세로로 이어 붙인 그림을 만든다. 화면이 멈추지 않게 따로 돈다(Web Worker).
 // 받는 것: { type: "run", id, files: File[], format: 바라는 형식("jpg" · "png"), quality: JPG 품질(1~100),
 //            split: JPG 한 장에 담기에 너무 긴 묶음을 여러 장으로 나눌지(아니면 PNG 한 장),
-//            splitMode: 나누는 방법(shared/imageInfo.js의 SPLIT_MODES), sizes: 화면이 이미 잰 사진 크기 [{ width, height }] (없으면 여기서 잰다) }
+//            splitMode: 나누는 방법(shared/imageInfo.js의 SPLIT_MODES),
+//            sameWidth: 폭이 다른 사진은 빼고 붙일지(shared/imageInfo.js의 otherWidths. 뺀 사진 이름은 done의 narrow), sizes: 화면이 이미 잰 사진 크기 [{ width, height }] (없으면 여기서 잰다) }
 //          { type: "cancel", id }
 // 보내는 것: progress(measure·draw·encode), done(parts: 다 만든 그림 [{ blob, height }], format: 실제로 만든 형식,
 //          note: JPG로 만들지 못한 까닭), cancelled, error
 // JPG 한 장에 담기에 너무 긴 묶음은 사진과 사진 사이에서 나눠 JPG 여러 장(parts)으로 만든다. 나머지는 한 장이다.
 // 만든 그림마다 이 화면이 만들었다는 표시를 넣는다 (shared/resultMark.js). 다음에 고른 폴더에서 지난 결과를 알아보는 데 쓴다.
 // 파일로 저장하는 일은 화면 쪽(shared/saveToFolder.js)이 한다. 여기서 고른 폴더의 파일에 조각마다 바로 쓰지 않는 까닭도 거기 적었다
-import { jpegSize, jpgMaxHeight, sizeProblem, splitAtPhotos, widthProblem } from "../shared/imageInfo.js";
+import { jpegSize, jpgMaxHeight, otherWidths, sizeProblem, splitAtPhotos, widthProblem } from "../shared/imageInfo.js";
 import { addMark } from "../shared/resultMark.js";
 import { openPng } from "./png.js";
 
@@ -161,7 +162,7 @@ async function makePng(items, width, height, check, post) {
   }
 }
 
-async function run({ id, files, format = "png", quality = 95, split = true, splitMode = "even", sizes = null }) {
+async function run({ id, files, format = "png", quality = 95, split = true, splitMode = "even", sameWidth = false, sizes = null }) {
   const current = { id, cancelled: false };
   job = current;
   const post = (message) => self.postMessage({ id, ...message });
@@ -190,6 +191,12 @@ async function run({ id, files, format = "png", quality = 95, split = true, spli
       post({ type: "progress", phase: "measure", done: k + 1, total: files.length });
     }
     if (!items.length) throw new Error("열 수 있는 사진이 없습니다");
+    // 폭이 다른 사진은 빼고 붙인다 (옵션. 기준과 규칙은 shared/imageInfo.js의 otherWidths, 확장 프로그램도 같은 것을 쓴다)
+    const narrow = [];
+    if (sameWidth) {
+      const other = otherWidths(items.map((item) => item.width));
+      for (let k = items.length - 1; k >= 0; k--) if (other[k]) narrow.unshift(items.splice(k, 1)[0].file.name);
+    }
     const width = Math.max(...items.map((item) => item.width));
     const height = items.reduce((sum, item) => sum + item.height, 0);
     const done = (parts, made, note) =>
@@ -200,6 +207,7 @@ async function run({ id, files, format = "png", quality = 95, split = true, spli
         bytes: parts.reduce((sum, part) => sum + part.blob.size, 0),
         count: items.length,
         skipped,
+        narrow,
         parts,
         // 여러 장으로 나눴으면 나눈 방법 (화면이 알려 준다)
         splitMode: parts.length > 1 ? splitMode : null,

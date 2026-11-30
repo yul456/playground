@@ -12,6 +12,7 @@ import { draggingFiles, FileRow, pictureInfo } from "./Rows.jsx";
 import { sortRows } from "./sort.js";
 import { clearThumbs, pauseThumbs, resumeThumbs } from "./Thumb.jsx";
 import { TAG_FIELDS } from "./tags.js";
+import { canPickFolder } from "../shared/folderAccess.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.rename.v1";
@@ -48,7 +49,6 @@ function loadSettings() {
 }
 
 // 크롬·엣지만 고른 폴더의 파일을 고칠 수 있다 (File System Access API)
-const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
 // ---- 줄(row) 하나를 고친 새 줄을 만드는 함수들. 고친 것은 edit에 모아 두고 저장할 때 파일에 적는다 ----
 // 줄: { id, folder: 폴더 번호, handle, name: 지금 이름, base, ext, kind: "audio"·"file", image: 미리보기를 보일 그림 파일인지,

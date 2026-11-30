@@ -77,6 +77,8 @@ export function loadSettings() {
     openWait: 0,
     // 열린 탭 받기에서 받지 못한 페이지를 끝에 한 번 더 받아 볼지 (1.36.0)
     retryFailed: true,
+    // 이어 붙일 때 기준 폭(imageInfo.js의 otherWidths)과 1px이라도 다른 사진은 빼기 (1.39.0, 사용자 요청. 처음 값 켬)
+    sameWidth: true,
   };
   try {
     const saved = { ...fallback, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
@@ -93,6 +95,7 @@ export function loadSettings() {
     if (!OPEN_GAPS.includes(saved.openGap)) saved.openGap = fallback.openGap;
     if (!OPEN_WAITS.includes(saved.openWait)) saved.openWait = fallback.openWait;
     saved.retryFailed = saved.retryFailed !== false;
+    saved.sameWidth = saved.sameWidth !== false;
     if (!SHOW_PAGE.includes(saved.showPage)) saved.showPage = fallback.showPage;
     return saved;
   } catch {

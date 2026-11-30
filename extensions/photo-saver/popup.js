@@ -460,6 +460,7 @@ async function start() {
       jpgQuality: settings.jpgQuality,
       tooLong: settings.tooLong,
       splitMode: settings.splitMode,
+      sameWidth: settings.sameWidth,
     })
     .catch((err) => ({ error: err.message }));
   if (reply?.error) {
@@ -485,7 +486,7 @@ async function retryMissed(done) {
 }
 
 // 이어 붙이지 못하고 뺀 사진을 번호와 까닭으로 알린다. 번호는 고른 순서(사진 따로 받을 때의 파일 이름)다
-const WHY = { fetch: "받지 못함", decode: "열지 못하는 형식" };
+const WHY = { fetch: "받지 못함", decode: "열지 못하는 형식", width: "폭이 다름" };
 const MAX_LEFT_OUT = 8;
 function leftOut(stitch) {
   const failed = stitch.failed ?? [];
@@ -612,6 +613,7 @@ function applySettings() {
   }
   $("jpgQuality").value = String(settings.jpgQuality);
   $("splitMode").value = settings.splitMode;
+  $("sameWidth").checked = settings.sameWidth;
   if (document.activeElement !== $("customName")) $("customName").value = settings.customName;
   showOptions();
   updateStart();
@@ -659,6 +661,9 @@ async function init() {
     } else if (event.key === null || event.key === "settings") applySettings();
   });
   $("hideDecor").checked = settings.hideDecor;
+  // 폭이 다른 사진은 이어 붙이지 않기 (1.39.0)
+  $("sameWidth").checked = settings.sameWidth;
+  $("sameWidth").addEventListener("change", () => updateSettings(settings, { sameWidth: $("sameWidth").checked }));
   $("hideDecor").addEventListener("change", () => {
     updateSettings(settings, { hideDecor: $("hideDecor").checked });
     refresh();

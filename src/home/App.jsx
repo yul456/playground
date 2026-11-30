@@ -78,7 +78,7 @@ const FEATURES = [
     path: "convert/",
     icon: "🔄",
     title: "사진 형식 바꾸기",
-    description: "폴더를 고르면 그 폴더와 안의 폴더에 있는 PNG를 JPG로 바꿔 원본과 같은 자리에 저장합니다.",
+    description: "폴더를 고르면 그 폴더와 안의 폴더에 있는 사진을 JPG·PNG·WebP로 바꿔 원본과 같은 자리에 저장합니다.",
   },
   {
     path: "photo-compare/",

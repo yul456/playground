@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { download } from "../shared/download.js";
 import { partRange } from "../shared/fileNames.js";
 import { fileSize, number } from "../shared/format.js";
-import { JPG_MAX_SIDE, SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.js";
+import { SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.js";
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
 import { explainSaveError, fileExists, SAVE_TRIES, saveToFolder } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
 import {
   addFile,
   directionOf,
-  DIRECTIONS,
   folderKey,
   groupFileList,
   measureFiles,
@@ -19,29 +18,44 @@ import {
   scanDirectory,
 } from "./folders.js";
 import { cancelJob, runJob } from "./jobs.js";
+import { DEFAULT_TARGET, SOURCES, TARGETS } from "./formats.js";
+import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder, pickSaveFolder } from "../shared/folderAccess.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.convert.v1";
-// 고를 수 있는 JPG 품질(shared/jpgQuality.js의 JPG_QUALITIES)의 설명. 기본값도 거기 있다 (처음엔 100이었다가 95로 바꿨다).
-// 줄어드는 정도는 3840×2160 사진 두 장으로 잰 어림이다. 85는 재지 않았고, 90(13%)과 전에 있던 80(9%) 사이로 어림했다
+// 고를 수 있는 품질(shared/jpgQuality.js의 JPG_QUALITIES, JPG·WebP)의 설명. 기본값도 거기 있다 (처음엔 100이었다가 95로 바꿨다).
+// JPG의 줄어드는 정도는 PNG 사진(3840×2160 두 장)을 바꿔 잰 어림이다. 85는 재지 않았고, 90(13%)과 전에 있던 80(9%) 사이로 어림했다.
+// WebP는 재지 않아 크기는 적지 않는다
 const QUALITY_HINTS = {
-  100: "화질이 원본과 거의 같습니다. 사진은 PNG의 60%쯤으로 줄어듭니다.",
-  95: "눈으로 구분하기 어렵습니다. 사진은 PNG의 20%쯤으로 줄어듭니다.",
-  90: "흔히 쓰는 값입니다. 사진은 PNG의 13%쯤으로 줄어듭니다.",
-  85: "확대하면 차이가 보일 수 있습니다. 사진은 PNG의 11%쯤으로 줄어듭니다.",
+  100: ["화질이 원본과 거의 같습니다.", " PNG 사진은 60%쯤으로 줄어듭니다."],
+  95: ["눈으로 구분하기 어렵습니다.", " PNG 사진은 20%쯤으로 줄어듭니다."],
+  90: ["흔히 쓰는 값입니다.", " PNG 사진은 13%쯤으로 줄어듭니다."],
+  85: ["확대하면 차이가 보일 수 있습니다.", " PNG 사진은 11%쯤으로 줄어듭니다."],
 };
-const QUALITIES = JPG_QUALITIES.map((value) => ({ value, hint: QUALITY_HINTS[value] }));
+const qualityHint = (value, target) => {
+  const [what, size] = QUALITY_HINTS[value] ?? ["", ""];
+  return target.key === "jpg" ? what + size : what;
+};
+const QUALITIES = JPG_QUALITIES.map((value) => ({ value }));
 
-// JPG 한 장에 담기에 너무 긴 그림(높이 65,500px 넘음)은 여러 장으로 나누거나(기본) 바꾸지 않는다.
+// 만들 형식 한 장에 담기에 너무 긴 그림(JPG 65,500px, WebP 16,383px 넘음)은 여러 장으로 나누거나(기본) 바꾸지 않는다.
 // 나누는 방법은 균등하게(기본) · 최대 + 나머지 (shared/imageInfo.js의 SPLIT_MODES)
 
-// 설정: { direction: 바꿀 방향(folders.js DIRECTIONS의 key), quality: JPG 품질,
-//   split: 너무 긴 그림을 여러 장으로 나눌지, splitMode: 나누는 방법(shared/imageInfo.js SPLIT_MODES) }
+// 설정: { target: 만들 형식(formats.js TARGETS의 key), sources: 바꿀 파일의 형식(formats.js SOURCES의 key들), quality: JPG·WebP 품질,
+//   split: 너무 긴 그림을 여러 장으로 나눌지, splitMode: 나누는 방법(shared/imageInfo.js SPLIT_MODES) }.
+// 2026-11-30 전의 설정(direction)은 옮기지 않는다 (없어진 값은 기본값으로: CLAUDE.md "반드시 지킬 것")
 function loadSettings() {
-  const settings = { direction: DIRECTIONS[0].key, quality: DEFAULT_JPG_QUALITY, split: true, splitMode: SPLIT_MODES[0] };
+  const settings = {
+    target: DEFAULT_TARGET,
+    sources: SOURCES.map((source) => source.key),
+    quality: DEFAULT_JPG_QUALITY,
+    split: true,
+    splitMode: SPLIT_MODES[0],
+  };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (DIRECTIONS.some((d) => d.key === saved?.direction)) settings.direction = saved.direction;
+    if (TARGETS.some((t) => t.key === saved?.target)) settings.target = saved.target;
+    if (Array.isArray(saved?.sources)) settings.sources = SOURCES.map((source) => source.key).filter((key) => saved.sources.includes(key));
     if (JPG_QUALITIES.includes(saved?.quality)) settings.quality = saved.quality;
     if (typeof saved?.split === "boolean") settings.split = saved.split;
     if (SPLIT_MODES.includes(saved?.splitMode)) settings.splitMode = saved.splitMode;
@@ -52,7 +66,6 @@ function loadSettings() {
 }
 
 // 크롬·엣지는 고른 폴더에 바로 쓸 수 있다(File System Access API). 다른 브라우저는 폴더를 읽기만 한다
-const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
 // 결과를 기억할 이름. 폴더 경로와 파일 이름으로 만든다
 const itemKey = (folder, item) => `${folder.path.join("/")}/${item.name}`;
@@ -81,8 +94,11 @@ function ResultText({ result, exists, tooLong, to }) {
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings);
-  const direction = directionOf(settings.direction);
+  const direction = directionOf(settings.target, settings.sources);
+  const target = direction.target;
   const quality = QUALITIES.find((q) => q.value === settings.quality) ?? QUALITIES.find((q) => q.value === DEFAULT_JPG_QUALITY);
+  // 그 형식 한 장에 담을 수 있는 높이에 한계가 있는지 (PNG는 없어 나누기 옵션을 보이지 않는다)
+  const limited = Number.isFinite(target.maxSide);
   // 고른 폴더: { name, folders: [{ path, dir, files }] (folders.js scanDirectory), canSave: 원본 옆에 저장할 수 있는지 }.
   // 파일을 직접 골랐으면 picked가 붙고 폴더가 하나뿐이다 (folders.js pickedScan). 저장할 폴더는 바꿀 때 묻는다
   const [source, setSource] = useState(null);
@@ -141,23 +157,22 @@ export default function App() {
       inputRef.current.click();
       return;
     }
-    let dir;
-    try {
-      dir = await window.showDirectoryPicker({ id: "convert", startIn: "pictures", mode: writeBlocked ? "read" : "readwrite" });
-    } catch (err) {
-      if (err.name === "AbortError") return; // 고르지 않고 닫음
-      if (!writeBlocked && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
-        setWriteBlocked(true);
-        setNotice("이 브라우저는 폴더에 저장하지 못하게 되어 있어 결과를 다운로드 폴더로 받습니다. 폴더를 한 번 더 골라 주세요.");
-      } else {
-        setNotice(`폴더를 열지 못했습니다. ${err.message}`);
-      }
+    const chosen = await chooseFolder({ id: "convert", startIn: "pictures", blocked: writeBlocked });
+    if (chosen.cancelled) return; // 고르지 않고 닫음
+    if (chosen.blocked) {
+      setWriteBlocked(true);
+      setNotice(WRITE_BLOCKED_NOTE);
       return;
     }
+    if (chosen.error) {
+      setNotice(`폴더를 열지 못했습니다. ${chosen.error.message}`);
+      return;
+    }
+    const { dir } = chosen;
     setStatus("scanning");
     try {
       const scan = await measureFiles(await scanDirectory(dir), direction);
-      const writable = !writeBlocked && (await dir.queryPermission?.({ mode: "readwrite" })) === "granted";
+      const { writable } = chosen;
       open(scan, writable);
     } catch (err) {
       setSource(null);
@@ -226,7 +241,7 @@ export default function App() {
 
   // 파일 하나를 바꿔 원본과 같은 폴더에 저장한다. 그 폴더에 쓸 수 없으면(또는 끝내 저장하지 못하면) 다운로드로 받는다.
   // 파일을 직접 골랐으면 바꾸기를 누를 때 고른 폴더에 저장한다.
-  // 너무 길어 JPG 여러 장으로 나눴으면 이름에 번호를 붙여(x_1.jpg …) 모두 저장한다. 끝내 저장하지 못한 장만 다운로드로 받는다
+  // 너무 길어 여러 장으로 나눴으면 이름에 번호를 붙여(x_1.jpg …) 모두 저장한다. 끝내 저장하지 못한 장만 다운로드로 받는다
   async function convertOne(folder, item, report) {
     let dir = null;
     if (source.picked) dir = pickedDirRef.current;
@@ -234,7 +249,7 @@ export default function App() {
     // 폴더를 읽은 뒤에 같은 이름의 파일이 생겼을 수도 있다. 덮어쓰지 않도록 바꾸기 전에 한 번 더 본다
     if (dir && (await anyExists(dir, item.outs))) return { type: "skipped" };
     const file = item.source.file ?? (await item.source.handle.getFile());
-    const options = { mime: direction.type, quality: settings.quality, split: settings.split, splitMode: settings.splitMode };
+    const options = { target: target.key, quality: settings.quality, split: settings.split, splitMode: settings.splitMode };
     const made = await runJob(file, options, (p) => report(describe(p)));
     if (made.type !== "done") return made;
     // 크기를 미리 읽지 못했으면(머리가 이상한 파일) 장수가 계획과 다를 수 있다. 그때는 새 이름들이 있는지 다시 본다
@@ -272,17 +287,11 @@ export default function App() {
     // 파일을 직접 골랐으면 그 폴더에 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 첫 파일이 있는 폴더에서 열린다.
     // 이 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
     let pickedDir = null;
-    if (source.picked && canPickFolder() && !writeBlocked) {
-      try {
-        pickedDir = await window.showDirectoryPicker({
-          id: "convert-save",
-          startIn: source.folders[0].files[0]?.handle ?? "pictures",
-          mode: "readwrite",
-        });
-      } catch (err) {
-        if (err.name === "AbortError") return; // 고르지 않고 닫음
-        // 폴더를 열지 못하면(쓰기를 막아 둔 브라우저 등) 다운로드로 받는다
-      }
+    if (source.picked) {
+      const where = await pickSaveFolder({ id: "convert-save", startIn: source.folders[0].files[0]?.handle ?? "pictures", blocked: writeBlocked });
+      if (where.cancelled) return; // 고르지 않고 닫음
+      if (where.blocked) setWriteBlocked(true); // 쓰기가 막힌 것을 이번에 알았다. 이번 것도 다음 것도 다운로드로 받는다
+      pickedDir = where.dir ?? null;
     }
     pickedDirRef.current = pickedDir;
     const jobs = planFolders(source, direction, settings.split)
@@ -328,6 +337,25 @@ export default function App() {
   }
 
   // 방향이나 품질을 바꾸면 지난 결과는 지운다. 남겨 두면 다른 설정으로 만든 결과처럼 보인다
+  // 만들 형식이나 바꿀 파일의 형식을 바꾸면 새로 바꿀 파일의 그림 크기를 읽는다 (여러 장으로 나눌 파일을 미리 알려고. 이미 읽은 파일은 다시 읽지 않는다)
+  useEffect(() => {
+    if (!source || status !== "ready") return;
+    let gone = false;
+    measureFiles(source, direction).then((measured) => {
+      if (gone) return;
+      const changed = measured.folders.some((folder, k) => folder.files.some((file, j) => file !== source.folders[k].files[j]));
+      if (changed) setSource(measured);
+    });
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [direction.key]);
+
+  // 바꿀 파일의 형식 하나를 켜고 끈다
+  const toggleSource = (key) =>
+    changeSettings({ sources: settings.sources.includes(key) ? settings.sources.filter((k) => k !== key) : [...settings.sources, key] });
+
   function changeSettings(patch) {
     setSettings((s) => ({ ...s, ...patch }));
     if (status === "done") {
@@ -392,12 +420,12 @@ export default function App() {
     saveNote = `바꿀 때 저장할 폴더를 묻습니다. 창은 첫 파일이 있는 폴더에서 열리고, 그 폴더를 그대로 고르면 원본 옆에 저장됩니다. 묻지 않고 원래 자리에 저장하려면 "폴더 고르기"로 폴더를 고른 뒤 바꿀 파일만 체크하세요.`;
   } else if (source) {
     saveNote = source.canSave
-      ? `바꾼 파일은 원본과 같은 폴더에 저장합니다. 원본 ${direction.from}는 그대로 둡니다.`
+      ? `바꾼 파일은 원본과 같은 폴더에 저장합니다. 원본은 그대로 둡니다.`
       : "다운로드 폴더로 받습니다. 브라우저가 여러 파일 다운로드를 물으면 허용을 눌러 주세요.";
   } else {
     saveNote =
       canPickFolder() && !writeBlocked
-        ? `바꾼 파일은 원본과 같은 폴더에 저장합니다. 원본 ${direction.from}는 그대로 둡니다.`
+        ? `바꾼 파일은 원본과 같은 폴더에 저장합니다. 원본은 그대로 둡니다.`
         : "이 브라우저에서는 결과를 다운로드 폴더로 받습니다. 크롬·엣지에서는 원본과 같은 폴더에 바로 저장합니다.";
   }
 
@@ -405,7 +433,7 @@ export default function App() {
   if (running) {
     footerText = `${(progress?.done ?? 0) + 1}/${progress?.total ?? chosen.length} · ${Math.floor(overall * 100)}%`;
   } else if (status === "done") {
-    const parts = [`${direction.from} ${number(all.length)}개 중 ${number(made.length)}개를 바꿨습니다`];
+    const parts = [`사진 ${number(all.length)}개 중 ${number(made.length)}개를 바꿨습니다`];
     if (made.length) {
       const from = made.reduce((sum, r) => sum + r.from, 0);
       const to = made.reduce((sum, r) => sum + r.to, 0);
@@ -421,7 +449,7 @@ export default function App() {
     footerText = `${parts.join(". ")}.`;
   } else if (chosen.length) {
     const count = chosen.length - existingCount - longCount;
-    footerText = count ? `${direction.from} ${number(count)}개를 바꿉니다.` : `바꿀 ${direction.from}가 없습니다.`;
+    footerText = count ? `사진 ${number(count)}개를 바꿉니다.` : "바꿀 사진이 없습니다.";
     if (splitCount) footerText += ` ${number(splitCount)}개는 길어서 여러 장으로 나눕니다.`;
     if (existingCount) footerText += ` ${number(existingCount)}개는 이미 ${direction.to}가 있어 건너뜁니다.`;
     if (longCount) footerText += ` ${number(longCount)}개는 ${direction.to} 한 장보다 길어 건너뜁니다.`;
@@ -433,73 +461,87 @@ export default function App() {
       <header>
         <h1>사진 형식 바꾸기</h1>
         <p className="subtitle">
-          폴더를 고르면 그 폴더와 안의 폴더에 있는 PNG를 JPG로 바꿔 원본과 같은 자리에 저장합니다. 바꿀 파일을 직접 고를
-          수도 있습니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
+          폴더를 고르면 그 폴더와 안의 폴더에 있는 사진을 JPG·PNG·WebP로 바꿔 원본과 같은 자리에 저장합니다. 바꿀 파일을
+          직접 고를 수도 있습니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
         </p>
       </header>
 
       <section className="card">
         <fieldset className="cv-options" disabled={running}>
-          <legend>바꿀 방향</legend>
-          {DIRECTIONS.map((d) => (
-            <label key={d.key}>
-              <input
-                type="radio"
-                name="direction"
-                checked={direction.key === d.key}
-                onChange={() => changeSettings({ direction: d.key })}
-              />
-              {d.from} → {d.to}
+          <legend>바꿀 형식</legend>
+          {TARGETS.map((t) => (
+            <label key={t.key}>
+              <input type="radio" name="target" checked={target.key === t.key} onChange={() => changeSettings({ target: t.key })} />
+              {t.label}
             </label>
           ))}
         </fieldset>
         <fieldset className="cv-options" disabled={running}>
-          <legend>{direction.to} 품질</legend>
-          {QUALITIES.map((q) => (
-            <label key={q.value}>
+          <legend>바꿀 파일</legend>
+          {SOURCES.map((src) => (
+            <label key={src.key} title={src.key === target.key ? `${target.label}로 바꿀 때는 ${src.label} 파일은 바꾸지 않습니다` : undefined}>
               <input
-                type="radio"
-                name="quality"
-                checked={quality.value === q.value}
-                onChange={() => changeSettings({ quality: q.value })}
+                type="checkbox"
+                name="sources"
+                value={src.key}
+                checked={src.key !== target.key && settings.sources.includes(src.key)}
+                disabled={src.key === target.key}
+                onChange={() => toggleSource(src.key)}
               />
-              {q.value}
+              {src.label}
             </label>
           ))}
         </fieldset>
-        <p className="cv-hint">{quality.hint}</p>
-        <fieldset className="cv-options" disabled={running}>
-          <legend>너무 긴 그림</legend>
-          <label>
-            <input type="radio" name="split" checked={settings.split} onChange={() => changeSettings({ split: true })} />
-            {direction.to} 여러 장으로 나누기
-          </label>
-          <label>
-            <input type="radio" name="split" checked={!settings.split} onChange={() => changeSettings({ split: false })} />
-            바꾸지 않기
-          </label>
-        </fieldset>
-        {settings.split && (
-          <fieldset className="cv-options" disabled={running}>
-            <legend>나누는 방법</legend>
-            {SPLIT_MODES.map((mode) => (
-              <label key={mode}>
-                <input
-                  type="radio"
-                  name="splitMode"
-                  checked={settings.splitMode === mode}
-                  onChange={() => changeSettings({ splitMode: mode })}
-                />
-                {SPLIT_LABELS[mode]}
-              </label>
-            ))}
-          </fieldset>
+        {target.quality && (
+          <>
+            <fieldset className="cv-options" disabled={running}>
+              <legend>{target.label} 품질</legend>
+              {QUALITIES.map((q) => (
+                <label key={q.value}>
+                  <input type="radio" name="quality" checked={quality.value === q.value} onChange={() => changeSettings({ quality: q.value })} />
+                  {q.value}
+                </label>
+              ))}
+            </fieldset>
+            <p className="cv-hint">{qualityHint(quality.value, target)}</p>
+          </>
         )}
-        <p className="cv-hint">
-          {settings.split
-            ? `높이가 ${number(JPG_MAX_SIDE)}px을 넘는 그림은 ${direction.to} 여러 장(x_1.jpg, x_2.jpg …)으로 나눠 저장합니다. 예: 높이 150,000px → ${SPLIT_EXAMPLES[settings.splitMode]}. 자를 자리 근처의 빈 줄이나 사진 경계에서 자르므로 조금씩 다릅니다.`
-            : `높이가 ${number(JPG_MAX_SIDE)}px을 넘는 그림은 ${direction.to} 한 장에 담을 수 없어 바꾸지 않습니다.`}
-        </p>
+        {limited && (
+          <>
+            <fieldset className="cv-options" disabled={running}>
+              <legend>너무 긴 그림</legend>
+              <label>
+                <input type="radio" name="split" checked={settings.split} onChange={() => changeSettings({ split: true })} />
+                {direction.to} 여러 장으로 나누기
+              </label>
+              <label>
+                <input type="radio" name="split" checked={!settings.split} onChange={() => changeSettings({ split: false })} />
+                바꾸지 않기
+              </label>
+            </fieldset>
+            {settings.split && (
+              <fieldset className="cv-options" disabled={running}>
+                <legend>나누는 방법</legend>
+                {SPLIT_MODES.map((mode) => (
+                  <label key={mode}>
+                    <input
+                      type="radio"
+                      name="splitMode"
+                      checked={settings.splitMode === mode}
+                      onChange={() => changeSettings({ splitMode: mode })}
+                    />
+                    {SPLIT_LABELS[mode]}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <p className="cv-hint">
+              {settings.split
+                ? `높이가 ${number(target.maxSide)}px을 넘는 그림은 ${target.label} 여러 장(x_1.${target.ext}, x_2.${target.ext} …)으로 나눠 저장합니다.${target.key === "jpg" ? ` 예: 높이 150,000px → ${SPLIT_EXAMPLES[settings.splitMode]}.` : ""} 자를 자리 근처의 빈 줄이나 사진 경계에서 자르므로 조금씩 다릅니다.`
+                : `높이가 ${number(target.maxSide)}px을 넘는 그림은 ${target.label} 한 장에 담을 수 없어 바꾸지 않습니다.`}
+            </p>
+          </>
+        )}
         <div className="cv-actions">
           <button type="button" onClick={pickFolder} disabled={busy}>
             {source && !source.picked ? "다른 폴더 고르기" : "폴더 고르기"}
@@ -508,7 +550,7 @@ export default function App() {
             {source?.picked ? "다른 파일 고르기" : "파일 고르기"}
           </button>
           <input ref={inputRef} type="file" webkitdirectory="" multiple hidden onChange={onFiles} />
-          <input ref={fileInputRef} type="file" accept=".png,image/png" multiple hidden onChange={onPickedFiles} />
+          <input ref={fileInputRef} type="file" accept={Object.values(direction.accept).flat().join(",")} multiple hidden onChange={onPickedFiles} />
         </div>
         {!source && <p className="cv-save">{saveNote}</p>}
         {notice && (
@@ -525,12 +567,12 @@ export default function App() {
           <div className="cv-summary">
             <h2>{source.name}</h2>
             <span>
-              {!source.picked && `${direction.from}가 든 폴더 ${number(folders.length)}개 · `}
-              {direction.from} {number(fileCount)}개
+              {!source.picked && `바꿀 사진이 든 폴더 ${number(folders.length)}개 · `}
+              사진 {number(fileCount)}개
             </span>
           </div>
           {folders.length === 0 ? (
-            <p>이 폴더와 그 안의 폴더에는 {direction.from} 파일이 없습니다.</p>
+            <p>이 폴더와 그 안의 폴더에는 바꿀 사진({direction.from})이 없습니다.</p>
           ) : (
             <>
               <label className="cv-all">
@@ -559,7 +601,7 @@ export default function App() {
                           {folder.path.length ? folder.path.join(" / ") : source.picked ? source.name : `${source.name} (고른 폴더)`}
                         </span>
                         <span className="cv-muted">
-                          {direction.from} {number(folder.items.length)}개
+                          사진 {number(folder.items.length)}개
                         </span>
                       </label>
                       <ul className="cv-files">
@@ -625,8 +667,14 @@ export default function App() {
         <ul>
           <li>바꾼 파일은 원본과 같은 폴더에 같은 이름으로 저장합니다(x.png → x.jpg). 원본은 지우지 않습니다.</li>
           <li>
-            JPG 한 장에는 높이 {number(JPG_MAX_SIDE)}px까지 담을 수 있어서, 그보다 긴 그림은 여러 장(x_1.jpg, x_2.jpg …)으로
-            나눠 저장합니다. 폭이 넓으면 한 장의 높이가 더 짧아집니다. 나누지 않기로 하면 그런 그림은 바꾸지 않습니다.
+            만들 수 있는 형식은 JPG·PNG·WebP이고, 바꿀 수 있는 파일은 PNG·JPG·WebP·GIF·BMP·AVIF입니다. 아이폰 사진(HEIC)은 크롬이
+            열지 못해 바꿀 수 없습니다. 움직이는 GIF·WebP는 첫 장면만 바뀝니다.
+          </li>
+          <li>
+            한 장에 담을 수 있는 높이는 JPG {number(TARGETS[0].maxSide)}px, WebP {number(TARGETS[2].maxSide)}px입니다. 그보다 긴 그림은
+            여러 장(x_1.jpg, x_2.jpg …)으로 나눠 저장합니다. 폭이 넓으면 한 장의 높이가 더 짧아집니다. 나누지 않기로 하면 그런
+            그림은 바꾸지 않습니다. 폭이 그 높이보다 넓은 그림은 나눠도 그 형식으로 만들 수 없어 건너뜁니다. PNG는 길이에 한계가
+            없습니다.
           </li>
           <li>
             나누는 방법은 둘입니다. 균등하게는 장마다 비슷한 길이로, 최대 + 나머지는 앞에서부터 한 장에 최대한 담고 남은 것을
@@ -635,27 +683,24 @@ export default function App() {
             그래도 사진이나 글자의 중간이 잘릴 수 있습니다.
           </li>
           <li>
-            폴더를 고르면 그 안의 PNG가 폴더별로 나옵니다. 바꿀 파일만 체크해 두면 그 파일만 바꿔 원래 자리에 저장합니다.
+            폴더를 고르면 그 안의 바꿀 파일이 폴더별로 나옵니다. 바꿀 파일만 체크해 두면 그 파일만 바꿔 원래 자리에 저장합니다.
           </li>
           <li>
-            파일 고르기는 고른 PNG만 바꿉니다. 브라우저가 고른 파일의 폴더에 쓸 권한은 주지 않아서, 바꿀 때 저장할 폴더를
+            파일 고르기는 고른 파일만 바꿉니다. 브라우저가 고른 파일의 폴더에 쓸 권한은 주지 않아서, 바꿀 때 저장할 폴더를
             한 번 묻습니다. 묻지 않게 하려면 폴더 고르기를 쓰세요.
           </li>
           <li>
-            같은 이름의 JPG가 이미 있으면 덮어쓰지 않고 건너뜁니다. 여러 장으로 나눌 그림은 나눈 이름 가운데 하나라도 있으면
-            건너뜁니다. 다시 만들려면 그 JPG를 지우거나 옮긴 뒤 하세요.
+            같은 이름의 파일이 이미 있으면 덮어쓰지 않고 건너뜁니다. 한 폴더에 x.png와 x.webp가 함께 있으면 둘 다 x.jpg가 되므로,
+            먼저 바꾼 것만 저장하고 다음 것은 건너뜁니다. 여러 장으로 나눌 그림은 나눈 이름 가운데 하나라도 있으면 건너뜁니다.
           </li>
           <li>
-            JPG는 품질이 100이어도 PNG와 완전히 같지는 않습니다. 하나도 달라지면 안 되는 그림은 PNG로 두세요. 색 글자가
-            또렷해야 하면 100을 고르세요. 투명한 부분은 흰색이 됩니다.
+            JPG·WebP는 품질이 100이어도 원본과 완전히 같지는 않습니다. 하나도 달라지면 안 되는 그림은 PNG로 바꾸거나 그대로
+            두세요. JPG로 바꾸면 투명한 부분은 흰색이 되고, PNG·WebP는 투명한 부분을 그대로 담습니다.
           </li>
           <li>
-            사진은 JPG가 훨씬 작지만, 단색이나 글자가 많은 그림(화면 캡처 등)은 JPG가 PNG보다 커지기도 합니다. 결과 줄에
-            바꾸기 전과 후의 크기가 나옵니다.
-          </li>
-          <li>
-            폭이 {number(JPG_MAX_SIDE)}px을 넘는 그림은 JPG로 만들 수 없어 건너뜁니다. 큰 그림은 메모리를 많이 써서 바꾸지
-            못할 수도 있습니다.
+            사진은 JPG·WebP가 훨씬 작지만, 단색이나 글자가 많은 그림(화면 캡처 등)은 더 커지기도 합니다. JPG를 PNG로 바꾸면
+            대개 몇 배 커집니다. 결과 줄에 바꾸기 전과 후의 크기가 나옵니다. 큰 그림은 메모리를 많이 써서 바꾸지 못할 수도
+            있습니다.
           </li>
           <li>
             원본 옆에 저장하지 못하면 잠깐 뒤 다시 해 보고, 그래도 안 되면 다운로드 폴더로 받습니다. 백신이나 클라우드

@@ -5,6 +5,7 @@ import { fileSize, number } from "../shared/format.js";
 import { explainSaveError, fileExists, SAVE_TRIES, saveToFolder } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
 import { BITRATE_HINTS, planFolders, SOURCE_EXTENSIONS, TARGETS, targetOf, VIDEO_EXTENSIONS } from "./formats.js";
+import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder, pickSaveFolder } from "../shared/folderAccess.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.audioConvert.v1";
@@ -32,7 +33,6 @@ function loadSettings() {
 }
 
 // 크롬·엣지는 고른 폴더에 바로 쓸 수 있다(File System Access API). 다른 브라우저는 폴더를 읽기만 한다
-const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
 // 변환 코드(Mediabunny)는 커서 바꾸기를 누를 때 받는다. 받지 못했으면(네트워크 끊김 등) 다음에 다시 받는다
 let converter = null;
@@ -124,23 +124,22 @@ export default function App() {
       inputRef.current.click();
       return;
     }
-    let dir;
-    try {
-      dir = await window.showDirectoryPicker({ id: "audio-convert", startIn: "music", mode: writeBlocked ? "read" : "readwrite" });
-    } catch (err) {
-      if (err.name === "AbortError") return; // 고르지 않고 닫음
-      if (!writeBlocked && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
-        setWriteBlocked(true);
-        setNotice("이 브라우저는 폴더에 저장하지 못하게 되어 있어 결과를 다운로드 폴더로 받습니다. 폴더를 한 번 더 골라 주세요.");
-      } else {
-        setNotice(`폴더를 열지 못했습니다. ${err.message}`);
-      }
+    const chosen = await chooseFolder({ id: "audio-convert", startIn: "music", blocked: writeBlocked });
+    if (chosen.cancelled) return; // 고르지 않고 닫음
+    if (chosen.blocked) {
+      setWriteBlocked(true);
+      setNotice(WRITE_BLOCKED_NOTE);
       return;
     }
+    if (chosen.error) {
+      setNotice(`폴더를 열지 못했습니다. ${chosen.error.message}`);
+      return;
+    }
+    const { dir } = chosen;
     setStatus("scanning");
     try {
       const scan = await scanDirectory(dir);
-      const writable = !writeBlocked && (await dir.queryPermission?.({ mode: "readwrite" })) === "granted";
+      const { writable } = chosen;
       open(scan, writable);
     } catch (err) {
       setSource(null);
@@ -225,17 +224,11 @@ export default function App() {
     // 파일을 직접 골랐으면 그 폴더에 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 첫 파일이 있는 폴더에서 열린다.
     // 이 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
     let pickedDir = null;
-    if (source.picked && canPickFolder() && !writeBlocked) {
-      try {
-        pickedDir = await window.showDirectoryPicker({
-          id: "audio-convert-save",
-          startIn: source.folders[0].files[0]?.handle ?? "music",
-          mode: "readwrite",
-        });
-      } catch (err) {
-        if (err.name === "AbortError") return; // 고르지 않고 닫음
-        // 폴더를 열지 못하면(쓰기를 막아 둔 브라우저 등) 다운로드로 받는다
-      }
+    if (source.picked) {
+      const where = await pickSaveFolder({ id: "audio-convert-save", startIn: source.folders[0].files[0]?.handle ?? "music", blocked: writeBlocked });
+      if (where.cancelled) return; // 고르지 않고 닫음
+      if (where.blocked) setWriteBlocked(true); // 쓰기가 막힌 것을 이번에 알았다. 이번 것도 다음 것도 다운로드로 받는다
+      pickedDir = where.dir ?? null;
     }
     pickedDirRef.current = pickedDir;
     const jobs = planFolders(source, target, withVideo)

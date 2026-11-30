@@ -27,7 +27,7 @@ function getWorker() {
   return worker;
 }
 
-// file: 바꿀 파일, options: { mime: 만들 형식, quality: 품질(1~100), split: 너무 긴 그림을 나눌지, splitMode: 나누는 방법 }.
+// file: 바꿀 파일, options: { target: 만들 형식(formats.js TARGETS의 key), quality: 품질(1~100), split: 너무 긴 그림을 나눌지, splitMode: 나누는 방법 }.
 // 결과는 done(parts: [{ blob, height }]. 너무 길어 JPG 여러 장으로 나눴으면 둘 이상, width, height) · error(message) ·
 // cancelled 메시지 그대로 돌려준다
 export function runJob(file, options, onProgress) {

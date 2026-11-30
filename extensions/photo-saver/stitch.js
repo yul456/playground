@@ -4,7 +4,7 @@
 // JPG를 바라면 JPG로 만들고, JPG 한 장에 담기에 너무 길면 사진과 사진 사이에서 나눠 JPG 여러 장으로 만든다
 // (나누는 방법은 균등하게 · 최대 + 나머지). 나누지 않기로 했거나 폭이 너무 넓어 JPG로 만들 수 없으면 PNG로 만든다.
 // PNG는 png.js(src/stitch/png.js 복사본)로 줄 단위로 이어 쓴다. 크기 한계와 나눌 자리는 imageInfo.js(src/shared/imageInfo.js 복사본)에 있다
-import { jpegSize, jpgMaxHeight, sizeProblem, splitAtPhotos, widthProblem } from "./imageInfo.js";
+import { jpegSize, jpgMaxHeight, otherWidths, sizeProblem, splitAtPhotos, widthProblem } from "./imageInfo.js";
 import { openPng } from "./png.js";
 
 // 한 번에 그려 PNG로 넘길 화소 수(약 800만 개, 32MB)
@@ -179,7 +179,8 @@ async function makePng(items, width, height, onProgress) {
 // split: JPG 한 장에 담기에 너무 길 때 여러 장으로 나눌지(아니면 PNG 한 장), splitMode: 나누는 방법(imageInfo.js의 SPLIT_MODES).
 // 결과의 parts는 다 만든 그림 [{ blob, height }]이다. JPG 한 장에 담기에 너무 길어 나눴으면 둘 이상이다.
 // format은 실제로 만든 형식이고, note는 JPG를 바랐는데 PNG로 만든 까닭이다
-export async function stitchImages(urls, onProgress, { format = "png", quality = 95, split = true, splitMode = "even" } = {}) {
+// sameWidth: 받아 본 사진 가운데 기준 폭(imageInfo.js의 otherWidths)과 다른 사진은 빼고 붙인다 (1.39.0, 사용자 요청. 1px이라도 다르면 뺀다. 뺀 사진의 까닭은 "width")
+export async function stitchImages(urls, onProgress, { format = "png", quality = 95, split = true, splitMode = "even", sameWidth = false } = {}) {
   // 1. 받기와 크기 재기. 폭과 높이를 알아야 형식을 정하고 PNG 머리를 쓸 수 있어서 다 받아 본 뒤에 그린다
   const loaded = new Array(urls.length);
   let next = 0;
@@ -192,6 +193,13 @@ export async function stitchImages(urls, onProgress, { format = "png", quality =
     }
   };
   await Promise.all(Array.from({ length: Math.min(FETCHING, urls.length) }, worker));
+  // 기준 폭과 1px이라도 다른 사진은 뺀다
+  if (sameWidth) {
+    const opened = loaded.filter((item) => !item.failed);
+    otherWidths(opened.map((item) => item.width)).forEach((other, k) => {
+      if (other) opened[k].failed = "width";
+    });
+  }
   const items = loaded.filter((item) => !item.failed);
   // 붙이지 못하고 뺀 사진: 고른 순서의 번호(1부터)와 까닭
   const failed = loaded.flatMap((item, i) => (item.failed ? [{ n: i + 1, why: item.failed }] : []));

@@ -336,7 +336,7 @@ function refresh() {
   $("quit").hidden = running || !paused;
   setsUi?.setDisabled(running);
   for (const input of document.querySelectorAll(
-    "input[name=mode], input[name=fileNames], input[name=stitchFormat], input[name=tooLong], input[name=showPage], #jpgQuality, #splitMode, #closeTabs, #doneSound, #retryFailed, #openGap, #openWait",
+    "input[name=mode], input[name=fileNames], input[name=stitchFormat], input[name=tooLong], input[name=showPage], #jpgQuality, #splitMode, #closeTabs, #doneSound, #retryFailed, #sameWidth, #openGap, #openWait",
   )) {
     input.disabled = running;
   }
@@ -387,6 +387,7 @@ function renderSites() {
 function showOptions() {
   $("fileNamesRow").hidden = settings.mode === "stitch";
   $("stitchFormatRow").hidden = settings.mode === "files";
+  $("sameWidthRow").hidden = settings.mode === "files";
   $("qualityBox").hidden = settings.stitchFormat !== "jpg";
   // 너무 길 때의 옵션은 이어 붙인 그림을 JPG로 받을 때만, 나누는 방법은 나눠 받을 때만 고른다
   $("splitRow").hidden = settings.mode === "files" || settings.stitchFormat !== "jpg";
@@ -437,6 +438,7 @@ function readOptions() {
   $("openGap").value = String(settings.openGap);
   $("openWait").value = String(settings.openWait);
   $("retryFailed").checked = settings.retryFailed;
+  $("sameWidth").checked = settings.sameWidth;
   setsUi?.refresh(); // 확장 프로그램 창에서 세트를 바꾸거나 만들었을 수 있다
   showOptions();
 }
@@ -650,8 +652,12 @@ function resultOf(job) {
       // JPG를 골랐는데 폭이 너무 넓어(또는 만들다 실패해) PNG로 받은 탭
       if (stitch.note) parts.push("JPG로 만들 수 없어 PNG로 받음");
       got = true;
-      if (stitch.failed?.length) {
-        parts.push(`붙이지 못한 사진 ${stitch.failed.length}장`);
+      // 폭이 달라 뺀 것은 옵션대로 한 것이라 경고로 치지 않는다
+      const narrow = (stitch.failed ?? []).filter((miss) => miss.why === "width").length;
+      const broken = (stitch.failed?.length ?? 0) - narrow;
+      if (narrow) parts.push(`폭이 달라 뺀 사진 ${narrow}장`);
+      if (broken) {
+        parts.push(`붙이지 못한 사진 ${broken}장`);
         warn = true;
       }
     } else {
@@ -783,6 +789,7 @@ async function runTab(row) {
       jpgQuality: settings.jpgQuality,
       tooLong: settings.tooLong,
       splitMode: settings.splitMode,
+      sameWidth: settings.sameWidth,
     });
     setState(row, progressText(job), "now");
     const done = await waitJob(job.id, (now) => setState(row, progressText(now), "now"));
@@ -1213,6 +1220,8 @@ async function init() {
   $("closeTabs").addEventListener("change", () => updateSettings(settings, { closeTabs: $("closeTabs").checked }));
   $("doneSound").checked = settings.doneSound;
   $("doneSound").addEventListener("change", () => updateSettings(settings, { doneSound: $("doneSound").checked }));
+  $("sameWidth").checked = settings.sameWidth;
+  $("sameWidth").addEventListener("change", () => updateSettings(settings, { sameWidth: $("sameWidth").checked }));
   $("retryFailed").checked = settings.retryFailed;
   $("retryFailed").addEventListener("change", () => updateSettings(settings, { retryFailed: $("retryFailed").checked }));
   // 탭 열기 (1.35.0): 탭 사이 간격과 다 뜬 뒤 기다리기
