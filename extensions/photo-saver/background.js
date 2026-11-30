@@ -10,7 +10,7 @@ import { OPEN_GAPS, OPEN_MAX } from "./core.js";
 import { HIDE_KEY, HIDE_SITE_MAX, HIDE_SITES_MAX, loadHideRules, rulesOf, syncHideScripts, validRule, validSite } from "./hide-sites.js";
 import { BASE_FOLDER, extFromMime, extFromName, extFromUrl, originalBase, videoBase, videoExtFromMime, videoExtFromName, videoExtFromUrl, videoMime } from "./names.js";
 import { OPEN_IN, applyOpenIn, loadOpenIn, saveOpenIn } from "./opener.js";
-import { AUTO_RUN_KEY, OPENED_KEY, OPENING_KEY, QUEUE_KEY, QUEUE_MAX } from "./queue.js";
+import { OPENED_KEY, OPENING_KEY, QUEUE_KEY, QUEUE_MAX } from "./queue.js";
 import { PLAIN_KEY, SEARCH_KEY, cleanSelection, loadMarks, loadSearchList, searchUrl } from "./search-words.js";
 import { URL_KEY, fillTemplate, loadTemplates, templateLabel } from "./url-templates.js";
 import { UNLOCK_CSS, UNLOCK_KEY, syncUnlockScripts } from "./unlock-sites.js";
@@ -1022,39 +1022,6 @@ function markOpened(tabId) {
   return markQueue;
 }
 
-// 열고 바로 받기 (links.js의 autoChosen, 1.35.0): 목록에 넣은 주소들을 그 창의 열린 탭 받기 화면에 넘겨 받게 한다.
-// 그 창을 맡은 화면이 열려 있으면 가장 최근에 본 화면을 앞에 띄우고, 없으면 새로 연다. 받을 화면 하나를 정해 표시(AUTO_RUN_KEY)에 적는다:
-// 열려 있던 화면은 탭 번호(tabId), 새로 여는 화면은 주소에 붙인 auto 값(token). 화면이 둘 열려 있어도 둘이 함께 받지 않게 하려는 것이다.
-// 팝업은 다른 탭이 앞에 오면 닫혀서 끝까지 하지 못할 수 있어 여기서 한다
-async function autoRun(windowId, urls) {
-  const list = (Array.isArray(urls) ? urls : []).filter((url) => typeof url === "string");
-  const base = chrome.runtime.getURL("batch.html");
-  let contexts = [];
-  try {
-    contexts = (await chrome.runtime.getContexts({ contextTypes: ["TAB"] })) ?? [];
-  } catch {
-    contexts = [];
-  }
-  let target = null;
-  for (const context of contexts) {
-    if (!context.documentUrl?.startsWith(base) || !(context.tabId >= 0)) continue;
-    if ((Number(new URL(context.documentUrl).searchParams.get("window")) || context.windowId) !== windowId) continue;
-    const tab = await chrome.tabs.get(context.tabId).catch(() => null);
-    if (tab && (!target || (tab.lastAccessed ?? 0) >= (target.lastAccessed ?? 0))) target = tab;
-  }
-  const at = Date.now();
-  if (target) {
-    await chrome.storage.local.set({ [AUTO_RUN_KEY]: { urls: list, windowId, tabId: target.id, at } });
-    await chrome.tabs.update(target.id, { active: true });
-    await chrome.windows.update(target.windowId, { focused: true }).catch(() => {});
-    return { tabId: target.id, opened: false };
-  }
-  const token = String(Math.random()).slice(2);
-  await chrome.storage.local.set({ [AUTO_RUN_KEY]: { urls: list, windowId, token, at } });
-  const tab = await chrome.tabs.create({ ...(windowId != null ? { windowId } : {}), url: `${base}?window=${windowId ?? ""}&auto=${token}`, active: true });
-  return { tabId: tab.id, opened: true };
-}
-
 // 시험(local-tests)이 메뉴를 누른 것처럼 부르고, 만든 메뉴를 본다 (headless 크롬에서는 오른쪽 클릭 메뉴를 누를 수 없다)
 globalThis.photoSaverMenu = { click: onMenuClick, items: () => menuItems, built: () => menuBuild };
 
@@ -1076,10 +1043,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   if (message?.type === "open-tabs") {
     openTabs(message.urls, message.tabId, message.gap).then(reply, (err) => reply({ error: err.message }));
-    return true;
-  }
-  if (message?.type === "auto-run") {
-    autoRun(message.windowId ?? null, message.urls).then(reply, (err) => reply({ error: err.message }));
     return true;
   }
   if (message?.type === "text-actions") {

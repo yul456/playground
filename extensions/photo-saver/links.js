@@ -245,8 +245,6 @@ export function mountLinks({ inPanel, openPanel, settings }) {
     $("openLinks").disabled = !count;
     const back = $("openReverse").checked ? "거꾸로 " : "";
     $("openLinks").textContent = count ? `${count}개를 ${back}탭으로 열기` : `${back}탭으로 열기`;
-    $("autoLinks").disabled = !count;
-    $("autoLinks").textContent = count ? `${count}개를 ${back}열고 바로 받기` : `${back}열고 바로 받기`;
   }
 
   // 고른 링크(목록에 이미 있는 것은 빼고)를 페이지에 나온 순서대로. "거꾸로"(사용자 요청, 2026-11-27)를 켜면 맨 아래 링크부터
@@ -283,37 +281,6 @@ export function mountLinks({ inPanel, openPanel, settings }) {
     renderView();
   }
 
-  // 고른 링크를 열린 탭 받기 목록에 넣고, 열린 탭 받기 화면을 띄워 그것들만 바로 받는다 (사용자 요청, 2026-11-27, 1.35.0).
-  // 전에는 50개씩 탭으로 열고 → 열린 탭 받기에서 받고 → 돌아와 남은 것을 여는 일을 손으로 되풀이했다.
-  // 화면은 OPEN_MAX개까지 미리 열어 두고 하나를 받아 닫을 때마다 다음 것을 연다 (batch.js의 takeAutoRun)
-  async function autoChosen() {
-    if (!view) return;
-    const urls = orderedChosen();
-    if (!urls.length) return;
-    const byUrl = new Map(view.page.links.map((link) => [link.url, link]));
-    $("autoLinks").disabled = true;
-    const result = await queueAdd(urls.map((url) => ({ url, title: byUrl.get(url)?.text ?? "" }))).catch((err) => ({ error: err.message }));
-    if (!result || result.error) {
-      linksNote(`넣지 못했습니다${result?.error ? `: ${result.error}` : ""}`, true);
-      renderView();
-      return;
-    }
-    queue = result.pages;
-    showCount();
-    const listed = new Set(queue.map((page) => page.url));
-    const picked = urls.filter((url) => listed.has(url));
-    for (const url of urls) view.chosen.delete(url);
-    const tab = await chrome.tabs.get(view.tabId).catch(() => null);
-    const windowId = tab?.windowId ?? null;
-    let text = `${picked.length}개를 열린 탭 받기에서 받습니다.`;
-    if (result.full) text += ` 목록이 가득 차 ${result.full}개는 넣지 못했습니다.`;
-    linksNote(text, Boolean(result.full));
-    renderView();
-    port?.postMessage({ type: "marks", urls: queue.map((page) => page.url) });
-    // 받을 화면을 정해 띄우는 일은 서비스 워커가 한다 (팝업은 다른 탭이 앞에 오면 닫힌다)
-    chrome.runtime.sendMessage({ type: "auto-run", windowId, urls: picked }).catch(() => {});
-  }
-
   async function addChosen() {
     if (!view) return;
     const have = inQueue();
@@ -346,7 +313,6 @@ export function mountLinks({ inPanel, openPanel, settings }) {
   $("linkFilter").addEventListener("input", renderView);
   $("addLinks").addEventListener("click", addChosen);
   $("openLinks").addEventListener("click", openChosen);
-  $("autoLinks").addEventListener("click", autoChosen);
   // 탭 사이 간격 (1.35.0). 창의 옵션(설정 세트에 들어간다)이라 열린 탭 받기 화면과 같은 값이다.
   // 저장할 때는 간격만 바꿔 넣고(updateSettings), 열린 탭 받기에서 바꾸면 이 칸도 맞춘다 (1.36.0)
   $("openGap").replaceChildren(...OPEN_GAPS.map((gap) => new Option(`${gap}초`, String(gap))));

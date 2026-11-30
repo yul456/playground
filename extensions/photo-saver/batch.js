@@ -5,14 +5,12 @@
 // 한꺼번에 모두 열면 PC가 느려지고 사이트에 한꺼번에 접속하게 된다 (1.29.1까지는 차례가 오면 하나씩 열었다).
 // 더한 주소는 확장 프로그램 저장소(queue.js)에 두어 사이드바(링크 고르기·이 페이지 링크)와 오른쪽 클릭 메뉴로도 넣고,
 // 이 화면을 닫았다 열어도 남는다. 받기를 마친 주소는 저장소에서 빼고 이 화면에는 결과와 함께 남긴다.
-// 1.35.0: 확장 프로그램 창의 "열고 바로 받기"로 시작하면 넘겨받은 주소만 받고(takeAutoRun) OPEN_MAX개까지 미리 연다.
 // 탭 사이 간격(openGap)과 연 뒤 기다리기(openWait), 사이트별 고르기(renderSites), 못 받은 사진만 다시 받기(retryRow)
 import { describeUrls, listUrls, rangeUrls, showUrl } from "./addresses.js";
-import { AUTO_RUN_KEY, OPENED_KEY, OPENING_KEY, QUEUE_MAX, loadQueue, queueAdd, queueRemove, queueReorder, watchQueue } from "./queue.js";
+import { OPENED_KEY, OPENING_KEY, QUEUE_MAX, loadQueue, queueAdd, queueRemove, queueReorder, watchQueue } from "./queue.js";
 import {
   JPG_QUALITIES,
   OPEN_GAPS,
-  OPEN_MAX,
   OPEN_WAITS,
   extKey,
   findImages,
@@ -58,9 +56,6 @@ let rules = loadRules();
 let extOff = loadExts();
 // 이 화면을 연 창. 그 창의 탭만 받는다 (주소 없이 열었으면 이 화면이 있는 창, init에서 정한다)
 let windowId = Number(new URLSearchParams(location.search).get("window")) || null;
-// "열고 바로 받기"로 새로 연 화면이면 주소의 auto 값. 이 화면의 탭 번호 (init에서 안다). 받을 화면인지 알아보는 데 쓴다
-const autoToken = new URLSearchParams(location.search).get("auto");
-let selfTabId = null;
 
 // 목록의 줄. 탭: { tabId, title, host, checked }, 주소로 더한 것: { added: true, url, tabId(연 뒤에), title, host, checked, done(받기를 마침) }.
 // 둘 다 cell: { li, box, name, state, remove }, 결과 글 stateText·stateKind·stateDetail(다시 그려도 남게)
@@ -89,9 +84,6 @@ const loadedAt = new Map();
 const createdAt = new Map();
 // 이 화면이 마지막으로 탭을 연 때 (탭 사이 간격을 지키려고)
 let lastOpenAt = 0;
-// 받기 한 번(일시정지를 사이에 둔 것까지)의 방식. auto: 확장 프로그램 창의 "열고 바로 받기"로 시작했다 (1.35.0).
-// 그때는 주소로 더한 페이지를 OPEN_MAX개까지 미리 열고, 이 화면이 연 탭은 받고 나면(받을 사진이 없었어도) 닫는다
-let runPlan = { auto: false };
 // 확장 프로그램 창의 "탭으로 열기"가 이 창에 탭을 여는 중이면 { now, total } (받기 단추에 보인다)
 let opening = null;
 
@@ -712,7 +704,7 @@ async function openAdded(row) {
 }
 
 // 앞으로 받을 줄을 count개까지(지금 받을 것 포함) 미리 탭으로 열어 둔다. 받기와 함께 뒤에서 돈다 (1.36.0, 사용자 요청.
-// 전에는 다 연 뒤에 받기 시작해서, 열고 바로 받기에서 간격 0.5초면 첫 탭을 받기까지 25초를 기다렸다).
+// 전에는 미리 열 탭을 다 연 뒤에 받기 시작했다).
 // 연 줄은 preloaded에 넣는다(여는 동안 그만두기를 눌러도 닫을 수 있게 열기 전에 넣는다). run이 바뀌면(다음 줄로 넘어감, 멈춤) 그만둔다.
 // 열지 못한 것은 넘어간다 (차례가 오면 openAdded가 다시 연다)
 let fillRun = 0;
@@ -773,8 +765,6 @@ async function runTab(row) {
     if (!urls.length) {
       const why = whyNone(page, items.length, skipped, loaded.slow);
       setState(row, why.text, why.result === "failed" ? "warn" : "");
-      // 열고 바로 받기에서는 이 화면이 연 탭을 받을 사진이 없었어도 닫는다 (탭이 쌓이지 않게. 받지 못한 탭은 열어 둔다)
-      if (runPlan.auto && row.added && why.result === "none") await chrome.tabs.remove(row.tabId).catch(() => {});
       return why.result;
     }
     const job = await startJob({
@@ -798,10 +788,9 @@ async function runTab(row) {
     row.job = done;
     showRetry(row);
     if (!result.got) return "failed";
-    // 열고 바로 받기에서는 이 화면이 연 탭을 받고 나면 늘 닫는다 (탭이 쌓이지 않게).
     // 열려 있던 탭(탭 줄)은 못 받은 사진이 있으면 닫지 않는다: 탭이 닫히면 줄이 목록에서 빠져 다시 받기 단추도 없어진다
     const missed = (done.files?.retry?.length ?? 0) > 0;
-    if ((settings.closeTabs && (row.added || !missed)) || (runPlan.auto && row.added)) await chrome.tabs.remove(row.tabId).catch(() => {});
+    if ((settings.closeTabs && (row.added || !missed))) await chrome.tabs.remove(row.tabId).catch(() => {});
     return "got";
   } catch (err) {
     const text = String(err?.message ?? err);
@@ -1013,8 +1002,7 @@ async function retryFailedRows(failed) {
   }
 }
 
-// options.auto: 확장 프로그램 창의 "열고 바로 받기"로 시작했다 (takeAutoRun). 일시정지에서 이어 받으면 처음의 방식을 이어 간다
-async function runAll(options = {}) {
+async function runAll() {
   const list = rows.filter((row) => row.checked);
   if (!list.length || running) return;
   readOptions();
@@ -1024,7 +1012,6 @@ async function runAll(options = {}) {
   running = true;
   stopping = false;
   if (!resumed) {
-    runPlan = { auto: Boolean(options.auto) };
     tally = { got: 0, none: 0, failed: 0, again: 0 };
     runFailed = [];
     lastDownload = null;
@@ -1043,7 +1030,7 @@ async function runAll(options = {}) {
   for (const row of list) {
     if (stopping) break;
     // 앞으로 받을 줄은 받는 동안 뒤에서 미리 연다 (1.36.0)
-    fillAhead(list, handled, runPlan.auto ? OPEN_MAX : PRELOAD, ++fillRun);
+    fillAhead(list, handled, PRELOAD, ++fillRun);
     $("status").textContent = `${handled + 1}/${list.length}번째 탭을 받는 중`;
     document.title = `받는 중 ${handled + 1}/${list.length} · 열린 탭 받기`;
     currentRow = row;
@@ -1142,42 +1129,6 @@ async function retryRow(row) {
   refresh();
 }
 
-// 열고 바로 받기 (사용자 요청, 2026-11-27, 1.35.0) ------------------------------------------
-// 확장 프로그램 창이 고른 링크를 목록에 넣고, 서비스 워커가 받을 화면 하나를 정해 저장소에 표시(AUTO_RUN_KEY)를 남긴 뒤 그 화면을 띄운다.
-// 그 화면(탭 번호나 주소의 auto 값이 맞는 화면)만 표시를 지우고, 그 주소들만 체크해 받기를 시작한다. 받는 중이거나 멈춰 있으면 목록에 넣기만 한다
-const AUTO_RUN_FRESH = 2 * 60 * 1000;
-let autoTaking = false;
-async function takeAutoRun() {
-  if (autoTaking) return;
-  autoTaking = true;
-  try {
-    const flag = (await chrome.storage.local.get(AUTO_RUN_KEY).catch(() => ({})))[AUTO_RUN_KEY];
-    const forMe = Boolean(flag) && ((flag.tabId != null && flag.tabId === selfTabId) || (Boolean(flag.token) && flag.token === autoToken));
-    if (!forMe) return;
-    await chrome.storage.local.remove(AUTO_RUN_KEY);
-    // 주소의 auto 값은 지운다 (이 화면을 새로 고쳐도 다시 받지 않게)
-    if (autoToken) history.replaceState(null, "", `${location.pathname}?window=${windowId ?? ""}`);
-    if (!(Date.now() - flag.at < AUTO_RUN_FRESH) || !Array.isArray(flag.urls)) return;
-    syncQueue(await loadQueue());
-    const urls = new Set(flag.urls);
-    const mine = rows.filter((row) => row.added && !row.done && urls.has(row.url));
-    if (!mine.length) return;
-    if (running || paused) {
-      for (const row of mine) row.checked = true;
-      refresh();
-      $("status").textContent = running
-        ? `받는 중이라 ${mine.length}개를 목록에 넣기만 했습니다. 지금 받기가 끝난 뒤 받기를 누르세요.`
-        : `멈춰 있어서 ${mine.length}개를 목록에 넣고 체크해 두었습니다. 이어 받기를 누르면 함께 받습니다.`;
-      return;
-    }
-    for (const row of rows) row.checked = mine.includes(row);
-    refresh();
-    runAll({ auto: true });
-  } finally {
-    autoTaking = false;
-  }
-}
-
 // 확장 프로그램 창의 "탭으로 열기"가 이 창에 탭을 여는 중인지 (서비스 워커가 세션 저장소에 적는다). 오래된 표시는 버린다
 const OPENING_FRESH = 10 * 60 * 1000;
 function seeOpening(value) {
@@ -1231,7 +1182,6 @@ function watchTabs() {
 
 async function init() {
   windowId ??= (await chrome.windows.getCurrent()).id;
-  selfTabId = (await chrome.tabs.getCurrent().catch(() => null))?.id ?? null;
   watchTabs();
   // 설정 세트를 바꾸거나 지우면 옵션을 다시 읽는다
   setsUi = mountSets($("sets"), readOptions);
@@ -1310,15 +1260,13 @@ async function init() {
   showOptions();
   // 더한 주소는 저장소에 있다. 다른 곳(사이드바, 오른쪽 클릭 메뉴)에서 넣거나 빼면 바로 맞춘다
   watchQueue(syncQueue);
-  // 확장 프로그램 창의 "열고 바로 받기"와 "탭으로 열기"가 남기는 표시를 듣는다 (목록을 읽기 전에 들어야 그사이 온 표시를 놓치지 않는다)
+  // 확장 프로그램 창의 "탭으로 열기"가 남기는 표시를 듣는다
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes[AUTO_RUN_KEY]?.newValue) takeAutoRun();
     if (area === "session" && changes[OPENING_KEY]) seeOpening(changes[OPENING_KEY].newValue);
   });
   await readTabs();
   syncQueue(await loadQueue());
   seeOpening((await chrome.storage.session.get(OPENING_KEY).catch(() => ({})))[OPENING_KEY]);
-  await takeAutoRun();
 }
 
 init();
