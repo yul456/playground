@@ -25,6 +25,7 @@ import {
   STORAGE_KEY,
   KEEP_FOLDER,
   TRASH_FOLDER,
+  WEBP_QUALITIES,
   ZERO,
 } from "./rules.js";
 import { fitAt, trimMargins } from "./regions.js";
@@ -708,7 +709,8 @@ export default function App() {
             continue;
           }
           const type = outputType(photo.name, file.type, croppedSize(photo.size.width, photo.size.height, piece.crop), { webp: canWebp, format: settings.format });
-          const cropped = await cropFile(file, piece.crop, type, settings.quality);
+          // 품질은 저장할 형식에 따라: JPG는 JPG 품질, WebP는 WebP 품질 (PNG는 쓰지 않는다)
+          const cropped = await cropFile(file, piece.crop, type, type.mime === "image/webp" ? settings.webpQuality : settings.quality);
           if (cropped.error) throw new Error(cropped.error);
           made.push({ piece, blob: cropped.blob, size: { width: cropped.width, height: cropped.height }, tooBig: Boolean(type.tooBig) });
         }
@@ -854,7 +856,8 @@ export default function App() {
   const manyCount = chosen.filter((p) => cutsOf(p).length > 1).length;
   // 품질을 고르는 형식(JPG·WebP)으로 저장할 사진이 있는지
   const lossy = new Set(chosen.flatMap((p) => cutsOf(p).map((cut) => outputType(p.name, p.type, croppedSize(p.size.width, p.size.height, cut), { webp: canWebp, format: settings.format }).mime)));
-  const qualityFor = [lossy.has("image/jpeg") && "JPG", lossy.has("image/webp") && "WebP"].filter(Boolean).join("·");
+  const jpgOut = lossy.has("image/jpeg");
+  const webpOut = lossy.has("image/webp");
   const all = Object.values(results);
   const savedCount = all.filter((r) => r.type === "saved").length;
   const downloadCount = all.filter((r) => r.type === "download").length;
@@ -1151,7 +1154,8 @@ export default function App() {
                 않음).
               </p>
               <p className="cr-hint">
-                자를 줄(밝은 곳의 테두리)을 끌어 옮기고, 줄 밖에서 끌면 새로 그립니다. 오른쪽 확대 칸은 사진 위에서는 마우스 밑을, 줄을
+                자를 줄(밝은 곳의 테두리)을 끌어 옮기고, 네모 안을 끌면 크기 그대로 네모를 옮기고, 네모 밖에서 끌면 새로 그립니다(네모 안에서
+                새로 그리려면 Shift를 누른 채 끕니다). 오른쪽 확대 칸은 사진 위에서는 마우스 밑을, 줄을
                 끌거나 화살표 키·숫자 칸으로 고칠 때는 고른 줄(주황색) 근처를 화소째 보여 줍니다. 줄을 고른 뒤 화살표 키로 1px씩(Shift를
                 누르면 10px) 옮기고, PageUp·PageDown으로 앞뒤 사진으로 갑니다.
               </p>
@@ -1225,13 +1229,25 @@ export default function App() {
               {settings.saveMode === "folder" && " 자르지 않는 사진은 형식을 바꾸지 않고 그대로 복사합니다."}
             </p>
           )}
-          {qualityFor && (
+          {/* 품질은 저장할 형식마다 따로 고른다 (그 형식으로 저장할 사진이 있을 때만 보인다) */}
+          {jpgOut && (
             <fieldset className="cr-options" disabled={status === "saving"}>
-              <legend>{qualityFor} 품질</legend>
+              <legend>JPG 품질</legend>
               {JPG_QUALITIES.map((quality) => (
                 <label key={quality}>
                   <input type="radio" name="quality" checked={settings.quality === quality} onChange={() => changeSettings({ quality })} />
                   {quality}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {webpOut && (
+            <fieldset className="cr-options" disabled={status === "saving"}>
+              <legend>WebP 품질</legend>
+              {WEBP_QUALITIES.map((quality) => (
+                <label key={quality} title={quality === 100 ? "화소를 하나도 바꾸지 않고 저장합니다. 용량이 가장 큽니다" : undefined}>
+                  <input type="radio" name="webpQuality" checked={settings.webpQuality === quality} onChange={() => changeSettings({ webpQuality: quality })} />
+                  {quality === 100 ? "100 (무손실)" : quality}
                 </label>
               ))}
             </fieldset>
@@ -1284,7 +1300,7 @@ export default function App() {
             저장 형식을 "JPG로" 하면 PNG·WebP 등을 잘라도 JPG로 저장합니다. 투명한 곳은 흰색이 되고 용량은 줄어듭니다. 한 변이
             65,500px을 넘는 등 JPG 한 장에 담지 못하는 사진은 PNG로 저장합니다.
           </li>
-          <li>JPG와 WebP는 다시 압축하므로 아주 조금 달라집니다(품질을 고를 수 있습니다). WebP의 투명한 곳은 그대로 남습니다. GIF·BMP·AVIF는 브라우저가 그 형식으로 만들지 못해 PNG로 저장합니다(자른 뒤에도 한 변이 16,383px을 넘는 WebP도). 사진의 회전 정보는 반영해 보이는 대로 자르고, 찍은 날짜 같은 사진 정보(EXIF)는 옮기지 않습니다.</li>
+          <li>JPG와 WebP는 다시 압축하므로 아주 조금 달라집니다. 품질은 JPG와 WebP를 따로 고르고, WebP는 100을 고르면 화소가 그대로인 무손실로 저장합니다. WebP의 투명한 곳은 그대로 남습니다. GIF·BMP·AVIF는 브라우저가 그 형식으로 만들지 못해 PNG로 저장합니다(자른 뒤에도 한 변이 16,383px을 넘는 WebP도). 사진의 회전 정보는 반영해 보이는 대로 자르고, 찍은 날짜 같은 사진 정보(EXIF)는 옮기지 않습니다.</li>
           <li>"새 폴더에 같은 이름으로"는 자를 곳이 없는 사진도 그대로 복사해 그 폴더만으로 한 벌이 되게 합니다(그 폴더를 사진 세로로 붙이기에 넣기 좋습니다). 그 폴더에 같은 이름이 있으면 덮어씁니다.</li>
           <li>"원본 옆에"는 원본이나 다른 파일을 덮어쓰지 않습니다. 같은 이름이 있으면 번호를 붙입니다.</li>
           <li>

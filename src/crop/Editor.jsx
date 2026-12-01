@@ -304,6 +304,13 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
     return edges;
   }
 
+  // 네모 안인지 (줄을 잡는 자리는 빼고 본다). 자르지 않음(사진 전체)이면 옮길 수 없어 네모로 치지 않는다
+  function inside(p) {
+    if (!crop.top && !crop.bottom && !crop.left && !crop.right) return false;
+    const s = layoutRef.current?.scale ?? 1;
+    return p.cssX > crop.left * s && p.cssX < (width - crop.right) * s && p.cssY > crop.top * s && p.cssY < (height - crop.bottom) * s;
+  }
+
   // 줄 자리: top·left는 남길 첫 줄(칸), bottom·right는 잘라 낼 첫 줄(칸)
   const lineAt = (c, edge) => ({ top: c.top, bottom: height - c.bottom, left: c.left, right: width - c.right })[edge];
 
@@ -342,6 +349,10 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
       modeRef.current = "line";
       pointerEditRef.current = edges[0] !== active;
       onActive(edges[0]);
+    } else if (inside(p) && !e.shiftKey) {
+      // 네모 안에서 끌면 크기는 그대로 두고 옮긴다 (2026-12-01 사용자 요청). 누르기만 하면 전처럼 누른 곳에 맞춘다.
+      // 네모 안에서 새 네모를 그리려면 Shift를 누른 채 끈다
+      dragRef.current = { start: p, moved: false, from: { ...crop } };
     } else {
       dragRef.current = { start: p, moved: false };
     }
@@ -353,7 +364,8 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
     if (!drag) {
       const edges = hit(p);
       if (edges.length === 2) setCursor(edges.includes("top") === edges.includes("left") ? "nwse-resize" : "nesw-resize");
-      else setCursor(edges.length ? CURSORS[edges[0]] : "crosshair");
+      else if (edges.length) setCursor(CURSORS[edges[0]]);
+      else setCursor(inside(p) && !e.shiftKey ? "move" : "crosshair");
       focusRef.current = { x: p.x, y: p.y };
       modeRef.current = "pointer";
       drawLoupe();
@@ -373,10 +385,21 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
       onChange(next, "live");
       return;
     }
-    // 줄 밖에서 끌면 새 네모
     if (!drag.moved && Math.hypot(p.cssX - drag.start.cssX, p.cssY - drag.start.cssY) < 4) return;
     if (!drag.moved) onBegin?.();
     drag.moved = true;
+    // 네모 옮기기: 크기는 그대로, 사진 밖으로는 나가지 않게
+    if (drag.from) {
+      const w = width - drag.from.left - drag.from.right;
+      const h = height - drag.from.top - drag.from.bottom;
+      const left = Math.max(0, Math.min(width - w, drag.from.left + Math.round(p.x - drag.start.x)));
+      const top = Math.max(0, Math.min(height - h, drag.from.top + Math.round(p.y - drag.start.y)));
+      modeRef.current = "pointer";
+      pointerEditRef.current = true;
+      onChange({ top, bottom: height - top - h, left, right: width - left - w }, "live");
+      return;
+    }
+    // 줄 밖에서 끌면 새 네모
     const x0 = Math.round(Math.max(0, Math.min(drag.start.x, p.x)));
     const x1 = Math.round(Math.min(width, Math.max(drag.start.x, p.x)));
     const y0 = Math.round(Math.max(0, Math.min(drag.start.y, p.y)));

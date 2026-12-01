@@ -17,6 +17,8 @@ export const TRASH_FOLDER = "지운 사진";
 // 저장 형식 (2026-12-01 사용자 요청): same(원본 형식 그대로, 기본) · png(자른 사진을 모두 PNG로. 다시 압축하지 않아 자른 화소가 그대로 남는다)
 // jpg(같은 날 사용자 요청: PNG를 잘라 JPG로 받기): 자른 사진을 모두 JPG로. 투명한 곳은 흰색이 되고, JPG 한 장에 담지 못하는 크기는 PNG로 저장한다
 export const FORMATS = ["same", "png", "jpg"];
+// WebP로 저장할 때의 품질 (2026-12-01 사용자 요청: JPG 품질과 따로 고르고, 무손실도 고를 수 있게). 크롬은 100을 무손실 WebP로 만든다
+export const WEBP_QUALITIES = [100, 95, 90, 85];
 export const DEFAULT_FOLDER = "자른 사진";
 export const DEFAULT_SUFFIX = "_자름";
 // 크기마다 기억해 두는 자를 곳의 수 (오래된 것부터 버린다)
@@ -57,10 +59,11 @@ export function cleanName(text) {
     .replace(/[. ]+$/, "");
 }
 
-// 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질, format: 저장 형식(FORMATS),
+// 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질, webpQuality: WebP 품질(100은 무손실),
+//   format: 저장 형식(FORMATS),
 //   together: 같은 크기 사진은 함께 자르기 (2026-12-01부터 처음 값은 끔: 사용자가 사진마다 따로 자르는 일이 더 많다고 했다) }
 export function readSettings(saved) {
-  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false };
+  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, webpQuality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false };
   if (!saved || typeof saved !== "object") return settings;
   if (saved.sizes && typeof saved.sizes === "object") {
     const entries = Object.entries(saved.sizes).filter(([key, crop]) => /^\d+x\d+$/.test(key) && crop && typeof crop === "object");
@@ -74,6 +77,7 @@ export function readSettings(saved) {
   if (typeof saved.folderName === "string") settings.folderName = saved.folderName.slice(0, 100);
   if (typeof saved.suffix === "string") settings.suffix = saved.suffix.slice(0, 100);
   if (JPG_QUALITIES.includes(saved.quality)) settings.quality = saved.quality;
+  if (WEBP_QUALITIES.includes(saved.webpQuality)) settings.webpQuality = saved.webpQuality;
   if (FORMATS.includes(saved.format)) settings.format = saved.format;
   if (typeof saved.together === "boolean") settings.together = saved.together;
   return settings;
