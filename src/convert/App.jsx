@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { download } from "../shared/download.js";
-import { partRange } from "../shared/fileNames.js";
+import { inHeldFolder, partRange } from "../shared/fileNames.js";
 import { fileSize, number } from "../shared/format.js";
 import { SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.js";
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
@@ -33,6 +33,7 @@ import { forgetFolder, recallFolder, rememberFolder } from "../shared/lastFolder
 import { fileIn, viewFile } from "../shared/viewFile.js";
 import { dropRepeatedNames, dropTarget } from "../shared/dropItems.js";
 import { useFileDrop } from "../shared/useFileDrop.js";
+import { moveToKeep } from "../shared/keepOriginal.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.convert.v1";
@@ -46,6 +47,8 @@ const QUALITY_HINTS = {
   85: ["확대하면 차이가 보일 수 있습니다.", " PNG 사진은 11%쯤으로 줄어듭니다."],
 };
 const qualityHint = (value, target) => {
+  // 크롬은 WebP 100을 무손실로 만든다 (화소가 원본과 같다. 사진 자르기 시험에서 확인. 2026-12-01)
+  if (target.key === "webp" && value === 100) return "무손실입니다. 화소가 원본과 같고, 용량은 95의 몇 배가 됩니다.";
   const [what, size] = QUALITY_HINTS[value] ?? ["", ""];
   return target.key === "jpg" ? what + size : what;
 };
@@ -64,6 +67,8 @@ function loadSettings() {
     quality: DEFAULT_JPG_QUALITY,
     split: true,
     splitMode: SPLIT_MODES[0],
+    // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮기기 (2026-12-01, 처음 값 끔)
+    moveOriginal: false,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -72,6 +77,7 @@ function loadSettings() {
     if (JPG_QUALITIES.includes(saved?.quality)) settings.quality = saved.quality;
     if (typeof saved?.split === "boolean") settings.split = saved.split;
     if (SPLIT_MODES.includes(saved?.splitMode)) settings.splitMode = saved.splitMode;
+    if (typeof saved?.moveOriginal === "boolean") settings.moveOriginal = saved.moveOriginal;
   } catch {
     // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 기본값으로 시작한다
   }
@@ -103,7 +109,9 @@ function ResultText({ result, exists, tooLong, to, onView }) {
           {result.savedTo === "folder" ? "저장함" : "다운로드함"} · {fileSize(result.from)} → {fileSize(result.to)} (
           {Math.round((result.to / result.from) * 100)}%){result.parts > 1 && ` · ${result.parts}장으로 나눔`}
           {bigger && " · 원본보다 커졌습니다"}
+          {result.kept && ` · 원본은 원본/${result.kept}`}
         </span>
+        {result.keepError && <span className="cv-warn"> · 원본을 옮기지 못했습니다: {result.keepError}</span>}
         {viewable &&
           result.names.map((name, k) => (
             <button key={name} type="button" className="cv-view" title={`${name} 파일을 새 탭에서 엽니다`} onClick={() => onView(result, name)}>
@@ -190,7 +198,8 @@ export default function App() {
 
   function open(scan, canSave) {
     setSource({ ...scan, canSave });
-    setOff(new Set());
+    // 원본을 옮겨 둔 폴더("원본"·"지운 사진")의 파일은 처음부터 끈다
+    setOff(new Set(scan.folders.filter((folder) => inHeldFolder(folder.path)).flatMap((folder) => folder.files.map((item) => itemKey(folder, item)))));
     setResults({});
     setProgress(null);
     setStatus("ready");
@@ -343,6 +352,16 @@ export default function App() {
   // 파일 하나를 바꿔 원본과 같은 폴더에 저장한다. 그 폴더에 쓸 수 없으면(또는 끝내 저장하지 못하면) 다운로드로 받는다.
   // 파일을 직접 골랐으면 바꾸기를 누를 때 고른 폴더에 저장한다.
   // 너무 길어 여러 장으로 나눴으면 이름에 번호를 붙여(x_1.jpg …) 모두 저장한다. 끝내 저장하지 못한 장만 다운로드로 받는다
+  // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮긴다 (옵션. 원본 옆에 저장했을 때만: 고른 파일은 그 폴더에 쓸 권한이 없다)
+  async function keepOriginal(folder, item, dir) {
+    if (!settings.moveOriginal || source.picked || !item.source.handle || dir !== folder.dir) return {};
+    try {
+      return { kept: await moveToKeep(dir, item.source.handle) };
+    } catch (err) {
+      return { keepError: explainSaveError(err).text };
+    }
+  }
+
   async function convertOne(folder, item, report) {
     // 저장 창에서 고른 파일 (파일을 직접 골랐고 바꿀 것이 한 장일 때)
     const toFile = pickedFileRef.current;
@@ -400,7 +419,7 @@ export default function App() {
       }
     }
     // dir: 저장한 폴더 (결과 줄의 "보기"가 쓴다)
-    if (!fellBack) return { ...result, savedTo: "folder", dir };
+    if (!fellBack) return { ...result, savedTo: "folder", dir, ...(await keepOriginal(folder, item, dir)) };
     return { ...result, savedTo: fellBack === names.length ? "download" : "folder", saveError, fellBack };
   }
 
@@ -657,7 +676,7 @@ export default function App() {
               {QUALITIES.map((q) => (
                 <label key={q.value}>
                   <input type="radio" name="quality" checked={quality.value === q.value} onChange={() => changeSettings({ quality: q.value })} />
-                  {q.value}
+                  {q.value === 100 && target.key === "webp" ? "100 (무손실)" : q.value}
                 </label>
               ))}
             </fieldset>
@@ -823,6 +842,12 @@ export default function App() {
             <span className="cv-muted">{footerText}</span>
           </div>
           <p className="cv-save">{saveNote}</p>
+          {!source.picked && (
+            <label className="cv-keep" title="바꾼 파일을 원본 옆에 저장한 뒤, 원본은 그 폴더 안의 원본 폴더로 옮깁니다. 지우지 않습니다">
+              <input type="checkbox" checked={settings.moveOriginal} disabled={busy} onChange={(e) => changeSettings({ moveOriginal: e.target.checked })} />
+              바꾼 뒤 원본은 그 폴더 안의 "원본" 폴더로 옮기기
+            </label>
+          )}
         </section>
       )}
 

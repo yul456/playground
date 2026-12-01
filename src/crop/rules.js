@@ -12,8 +12,7 @@ export const IMAGE_NAME = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 // replace(원본 자리에 같은 이름으로. 원본은 그 폴더 안의 "원본" 폴더로 옮긴다. 폴더를 골랐을 때만. 2026-12-01 사용자 요청)
 export const SAVE_MODES = ["folder", "beside", "replace"];
 // replace일 때 원본을 옮겨 두는 폴더와, 지우기로 한 사진을 옮기는 폴더 (브라우저에서 지우면 휴지통을 거치지 않아 되돌릴 수 없어서 옮긴다)
-export const KEEP_FOLDER = "원본";
-export const TRASH_FOLDER = "지운 사진";
+export { KEEP_FOLDER, TRASH_FOLDER } from "../shared/fileNames.js";
 // 저장 형식 (2026-12-01 사용자 요청): same(원본 형식 그대로, 기본) · png(자른 사진을 모두 PNG로. 다시 압축하지 않아 자른 화소가 그대로 남는다)
 // jpg(같은 날 사용자 요청: PNG를 잘라 JPG로 받기): 자른 사진을 모두 JPG로. 투명한 곳은 흰색이 되고, JPG 한 장에 담지 못하는 크기는 PNG로 저장한다
 export const FORMATS = ["same", "png", "jpg"];
@@ -63,7 +62,7 @@ export function cleanName(text) {
 //   format: 저장 형식(FORMATS),
 //   together: 같은 크기 사진은 함께 자르기 (2026-12-01부터 처음 값은 끔: 사용자가 사진마다 따로 자르는 일이 더 많다고 했다) }
 export function readSettings(saved) {
-  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, webpQuality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false };
+  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, webpQuality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false, fitWidth: false, subfolders: false };
   if (!saved || typeof saved !== "object") return settings;
   if (saved.sizes && typeof saved.sizes === "object") {
     const entries = Object.entries(saved.sizes).filter(([key, crop]) => /^\d+x\d+$/.test(key) && crop && typeof crop === "object");
@@ -80,6 +79,9 @@ export function readSettings(saved) {
   if (WEBP_QUALITIES.includes(saved.webpQuality)) settings.webpQuality = saved.webpQuality;
   if (FORMATS.includes(saved.format)) settings.format = saved.format;
   if (typeof saved.together === "boolean") settings.together = saved.together;
+  // 긴 사진을 폭에 맞춰 보기, 안의 폴더까지 읽기 (2026-12-01)
+  if (typeof saved.fitWidth === "boolean") settings.fitWidth = saved.fitWidth;
+  if (typeof saved.subfolders === "boolean") settings.subfolders = saved.subfolders;
   return settings;
 }
 
@@ -122,12 +124,9 @@ export function outputType(name, type = "", size = null, { webp = true, format =
   return { mime: "image/png", ext: ".png", raw: false };
 }
 
-// 이름 뒤에 " (2)", " (3)" …을 붙여 taken(소문자 이름)에 없는 이름을 고른다
-export function freeName(base, ext, taken) {
-  let name = `${base}${ext}`;
-  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n})${ext}`;
-  return name;
-}
+// 이름 뒤에 " (2)" …을 붙여 겹치지 않는 이름을 고른다 (shared/fileNames.js. 여러 메뉴가 함께 쓴다)
+import { freeName } from "../shared/fileNames.js";
+export { freeName };
 
 // 저장할 것들을 정한다. items: [{ id, name, type, crop, size: 자르고 남는 크기, more: 그 사진에서 더 자를 곳들 [{ crop, size }] }]
 // (저장하기로 고른 것, 목록 순서. more는 없어도 된다).

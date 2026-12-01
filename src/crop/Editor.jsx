@@ -23,7 +23,8 @@ const SNAPPED = "#16a34a";
 // onChange(crop, kind): kind는 되돌리기 단위를 정한다 (live: 끄는 중, key: 화살표 키). 끌기를 시작하면 onBegin()을 한 번 부른다.
 // 한 사진에서 여러 곳을 자를 때(2026-12-01): crop은 지금 고치는 곳이고, others는 다른 곳들 [{ crop, n: 몇 번 곳 }](점선으로 보이기만 한다),
 // number는 지금 고치는 곳의 번호다 (한 곳뿐이면 null)
-export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null }) {
+// fitWidth(2026-12-01): 사진을 칸 폭에 맞춰 크게 보이고 칸 안에서 위아래로 스크롤한다 (세로로 긴 사진. 아니면 화면 높이에도 맞춘다)
+export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null, fitWidth = false }) {
   const stageRef = useRef(null);
   const mainRef = useRef(null);
   const loupeRef = useRef(null);
@@ -51,7 +52,8 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
     const canvas = mainRef.current;
     if (!stage || !canvas) return null;
     const maxH = Math.max(240, Math.round(window.innerHeight * 0.72));
-    const scale = Math.min(stage.clientWidth / width, maxH / height, 2);
+    // 폭에 맞춰 보기면 높이는 보지 않는다 (칸의 안쪽 여백 16px을 빼서 가로 스크롤이 생기지 않게)
+    const scale = fitWidth ? Math.min((stage.clientWidth - 16) / width, 2) : Math.min(stage.clientWidth / width, maxH / height, 2);
     const w = Math.max(1, Math.round(width * scale));
     const h = Math.max(1, Math.round(height * scale));
     const dpr = window.devicePixelRatio || 1;
@@ -451,7 +453,7 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
   return (
     <div className="cr-editor">
       <div
-        className="cr-stage"
+        className={fitWidth ? "cr-stage cr-stage-tall" : "cr-stage"}
         ref={stageRef}
         tabIndex={0}
         onKeyDown={onKeyDown}

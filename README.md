@@ -80,7 +80,8 @@ src/
                         만든 그림에 넣는 표시 resultMark.js,
                         고른 폴더 읽기 folderScan.js, 오디오 태그 보이기·견주기 audioTags.js, 깨진 한글 고치기 textRepair.js,
                         폴더 고르기와 저장 권한 folderAccess.js, 끌어다 놓은 폴더·파일 받기 dropItems.js·useFileDrop.js,
-                        지난번 폴더 다시 열기 lastFolder.js, 저장한 그림을 새 탭에서 보기 viewFile.js)
+                        지난번 폴더 다시 열기 lastFolder.js, 저장한 그림을 새 탭에서 보기 viewFile.js,
+                        바꾼 뒤 원본을 "원본" 폴더로 옮기기 keepOriginal.js)
   home/                 첫 화면. FEATURES 배열에 기능 카드를 두고 GROUPS의 묶음별로 보인다
   weather/              날씨 기능
   ladder/               사다리 타기

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { download } from "../shared/download.js";
+import { inHeldFolder } from "../shared/fileNames.js";
 import { addFile, folderKey, groupFileList, pickedScan, scanDirectory } from "../shared/folderScan.js";
 import { fileSize, number } from "../shared/format.js";
 import { explainSaveError, fileExists, SAVE_TRIES, saveToFolder } from "../shared/saveToFolder.js";
@@ -17,6 +18,7 @@ import {
 import { forgetFolder, recallFolder, rememberFolder } from "../shared/lastFolder.js";
 import { dropRepeatedNames, dropTarget } from "../shared/dropItems.js";
 import { useFileDrop } from "../shared/useFileDrop.js";
+import { moveToKeep } from "../shared/keepOriginal.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.audioConvert.v1";
@@ -29,6 +31,8 @@ function loadSettings() {
     target: TARGETS[0].key,
     bitrates: Object.fromEntries(TARGETS.filter((t) => t.lossy).map((t) => [t.key, t.bitrates[0]])),
     video: true,
+    // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮기기 (2026-12-01, 처음 값 끔)
+    moveOriginal: false,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -37,6 +41,7 @@ function loadSettings() {
       if (t.lossy && t.bitrates.includes(saved?.bitrates?.[t.key])) settings.bitrates[t.key] = saved.bitrates[t.key];
     }
     if (typeof saved?.video === "boolean") settings.video = saved.video;
+    if (typeof saved?.moveOriginal === "boolean") settings.moveOriginal = saved.moveOriginal;
   } catch {
     // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 기본값으로 시작한다
   }
@@ -63,6 +68,8 @@ function ResultText({ result, exists, label }) {
       <span className="au-ok">
         {result.savedTo === "folder" ? "저장함" : "다운로드함"} · {fileSize(result.from)} → {fileSize(result.to)}
         {result.copied && " · 다시 압축하지 않음"}
+        {result.kept && ` · 원본은 원본/${result.kept}`}
+        {result.keepError && ` · 원본을 옮기지 못했습니다: ${result.keepError}`}
       </span>
     );
   }
@@ -138,7 +145,8 @@ export default function App() {
 
   function open(scan, canSave) {
     setSource({ ...scan, canSave });
-    setOff(new Set());
+    // 원본을 옮겨 둔 폴더("원본")의 파일은 처음부터 끈다
+    setOff(new Set(scan.folders.filter((folder) => inHeldFolder(folder.path)).flatMap((folder) => folder.files.map((item) => itemKey(folder, item)))));
     setResults({});
     setProgress(null);
     setStatus("ready");
@@ -267,6 +275,16 @@ export default function App() {
 
   // 파일 하나를 바꿔 원본과 같은 폴더에 저장한다. 그 폴더에 쓸 수 없으면(또는 끝내 저장하지 못하면) 다운로드로 받는다.
   // 파일을 직접 골랐으면 바꾸기를 누를 때 고른 폴더에 저장한다
+  // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮긴다 (옵션. 원본 옆에 저장했을 때만: 고른 파일은 그 폴더에 쓸 권한이 없다)
+  async function keepOriginal(folder, item, dir) {
+    if (!settings.moveOriginal || source.picked || !item.source.handle || dir !== folder.dir) return {};
+    try {
+      return { kept: await moveToKeep(dir, item.source.handle) };
+    } catch (err) {
+      return { keepError: explainSaveError(err).text };
+    }
+  }
+
   async function convertOne(folder, item, report) {
     let dir = null;
     if (source.picked) dir = pickedDirRef.current;
@@ -299,7 +317,7 @@ export default function App() {
       download(made.blob, item.out);
       return { ...result, savedTo: "download", saveError: explainSaveError(saved.error) };
     }
-    return { ...result, savedTo: "folder" };
+    return { ...result, savedTo: "folder", ...(await keepOriginal(folder, item, dir)) };
   }
 
   async function start() {
@@ -626,6 +644,12 @@ export default function App() {
             <span className="au-muted">{footerText}</span>
           </div>
           <p className="au-save">{saveNote}</p>
+          {!source.picked && (
+            <label className="au-keep" title="바꾼 파일을 원본 옆에 저장한 뒤, 원본은 그 폴더 안의 원본 폴더로 옮깁니다. 지우지 않습니다">
+              <input type="checkbox" checked={settings.moveOriginal} disabled={busy} onChange={(e) => changeSettings({ moveOriginal: e.target.checked })} />
+              바꾼 뒤 원본은 그 폴더 안의 "원본" 폴더로 옮기기
+            </label>
+          )}
         </section>
       )}
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { download } from "../shared/download.js";
-import { compareNames, partRange } from "../shared/fileNames.js";
+import { compareNames, comparePaths, isHeldFolder, isSkippedFolder, partRange } from "../shared/fileNames.js";
 import { fileSize, number } from "../shared/format.js";
 import { JPG_QUALITIES } from "../shared/jpgQuality.js";
 import { explainSaveError, saveToFolder } from "../shared/saveToFolder.js";
@@ -68,8 +68,12 @@ let seq = 1;
 // 사진 하나: { id, name, type, size: { width, height }(보이는 크기), bytes, error, own: 이 사진만의 자를 곳(없으면 같은 크기의 값),
 //   ownMore: 이 사진만의 더 자를 곳들(own일 때만 쓴다), checked, load(),
 //   remove: 지우기로 표시함(저장할 때 "지운 사진" 폴더로 옮긴다), moved: 저장하며 원본을 옮겼다(다시 저장하지 않는다) }
-function newPhoto({ name, handle = null, file = null }) {
+function newPhoto({ name, handle = null, file = null, dir = null, path = [] }) {
   const photo = { id: `p${seq++}`, name, type: file?.type ?? "", size: null, bytes: file?.size ?? 0, error: "", own: null, ownMore: [], checked: true, remove: false, moved: false };
+  // 안의 폴더까지 읽었을 때: 든 폴더와 그 경로. 목록에는 "폴더/이름"으로 보인다
+  photo.dir = dir;
+  photo.path = path;
+  photo.label = path.length ? `${path.join("/")}/${name}` : name;
   photo.load = () => (file ? Promise.resolve(file) : handle.getFile());
   photo.handle = handle;
   return photo;
@@ -121,10 +125,20 @@ async function namesIn(dir) {
   return names;
 }
 
-// 폴더 바로 안의 파일들 (안의 폴더는 읽지 않는다)
-async function entriesOf(dir) {
+// 폴더 안의 파일들 { name, handle, dir: 든 폴더, path: 고른 폴더부터의 폴더 이름들 }.
+// deep이면 안의 폴더까지 읽는다(2026-12-01). 숨김·시스템 폴더, 원본을 옮겨 둔 폴더("원본"·"지운 사진"), 자른 사진을 저장하는 폴더(skip)는 읽지 않는다
+async function entriesOf(dir, deep = false, skip = "") {
   const entries = [];
-  for await (const entry of dir.values()) if (entry.kind === "file") entries.push({ name: entry.name, handle: entry });
+  async function walk(folder, path) {
+    const subs = [];
+    for await (const entry of folder.values()) {
+      if (entry.kind === "file") entries.push({ name: entry.name, handle: entry, dir: folder, path });
+      else if (deep && !isSkippedFolder(entry.name) && !isHeldFolder(entry.name) && entry.name !== skip) subs.push(entry);
+    }
+    subs.sort((a, b) => compareNames(a.name, b.name));
+    for (const sub of subs) await walk(sub, [...path, sub.name]);
+  }
+  await walk(dir, []);
   return entries;
 }
 
@@ -176,6 +190,9 @@ export default function App() {
   const [status, setStatus] = useState("idle"); // idle · reading · ready · saving · done
   const [progress, setProgress] = useState(null);
   const [results, setResults] = useState({});
+  // 방금 저장하며 옮긴 원본들 (2026-12-01. "방금 저장한 것 되돌리기"가 쓴다):
+  // [{ photoId, handle: 옮긴 원본, dir: 원래 폴더, name: 원래 이름, made: 원본 자리에 저장한 조각 이름들 }]
+  const [lastMoves, setLastMoves] = useState(null);
   const [notice, setNotice] = useState("");
   const [editorNote, setEditorNote] = useState("");
   const runRef = useRef(0);
@@ -297,9 +314,10 @@ export default function App() {
     const run = ++runRef.current;
     const list = entries
       .filter((entry) => isImage(entry.name))
-      .sort((a, b) => compareNames(a.name, b.name))
+      .sort((a, b) => comparePaths(a.path ?? [], b.path ?? []) || compareNames(a.name, b.name))
       .map(newPhoto);
     setSource(from);
+    setLastMoves(null);
     setPhotos(list);
     setCurrentId(list[0]?.id ?? null);
     setResults({});
@@ -368,7 +386,7 @@ export default function App() {
     }
     const { dir } = chosen;
     // 쓰기가 막혀 읽기로만 연 폴더(writable false)는 저장할 때 다운로드로 받는다
-    open(await entriesOf(dir), { kind: "folder", name: dir.name, dir, writable: chosen.writable });
+    open(await entriesOf(dir, settingsRef.current.subfolders, folderName), { kind: "folder", name: dir.name, dir, writable: chosen.writable });
     remember(dir);
   }
 
@@ -387,7 +405,7 @@ export default function App() {
       return;
     }
     try {
-      open(await entriesOf(opened.dir), { kind: "folder", name: opened.dir.name, dir: opened.dir, writable: opened.writable });
+      open(await entriesOf(opened.dir, settingsRef.current.subfolders, folderName), { kind: "folder", name: opened.dir.name, dir: opened.dir, writable: opened.writable });
     } catch (err) {
       setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
     }
@@ -452,7 +470,7 @@ export default function App() {
     }
     try {
       const writable = !writeBlocked && (await canWriteNow(dropped.dir));
-      open(await entriesOf(dropped.dir), { kind: "folder", name: dropped.dir.name, dir: dropped.dir, writable: writable || (writeBlocked ? false : "ask") });
+      open(await entriesOf(dropped.dir, settingsRef.current.subfolders, folderName), { kind: "folder", name: dropped.dir.name, dir: dropped.dir, writable: writable || (writeBlocked ? false : "ask") });
       remember(dropped.dir);
     } catch (err) {
       setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
@@ -545,6 +563,18 @@ export default function App() {
     setEditorNote(`${set.length + 1}번 곳을 더했습니다. 사진을 눌러 맞추거나 자를 줄을 끌어 정하세요.`);
   }
 
+  // 앞 사진의 자를 곳을 이 사진에 그대로 쓴다 (2026-12-01. 사진마다 따로 자를 때 같은 곳을 자를 사진이 이어지면).
+  // 여러 곳이면 모두 가져온다. 크기가 다르면 사진 안에 맞춘다
+  function copyPrevious() {
+    const prev = usable[index - 1];
+    if (!current?.size || !prev?.size) return;
+    const set = regionsOf(prev).map((crop) => clampCrop(crop, current.size.width, current.size.height));
+    record(current, "action");
+    applySet(current.id, keyOf(current), isOwn(current), set);
+    setRegion(0);
+    setEditorNote(`앞 사진(${prev.name})의 자를 곳을 가져왔습니다.${prev.size.width !== current.size.width || prev.size.height !== current.size.height ? " 크기가 달라 이 사진 안에 맞췄습니다." : ""}`);
+  }
+
   // 지금 고치는 곳을 뺀다 (한 곳은 늘 남는다)
   function dropRegion() {
     if (!current?.size) return;
@@ -616,6 +646,15 @@ export default function App() {
       undo();
       return;
     }
+    // Delete: 지우기로 표시하고(이미 표시했으면 푼다) 다음 사진으로 간다. 숫자 칸에서는 글자를 지우는 키라 쓰지 않는다 (2026-12-01)
+    if (e.key === "Delete" && !e.altKey && !e.ctrlKey && !e.metaKey && e.target.tagName !== "INPUT" && current && source?.kind === "folder" && !current.moved && status !== "saving") {
+      e.preventDefault();
+      const marking = !current.remove;
+      setRemove(current.id, marking);
+      setEditorNote(marking ? `${current.name}: 지우기로 했습니다(저장할 때 "${TRASH_FOLDER}" 폴더로 옮깁니다). 다시 Delete를 누르면 풉니다.` : `${current.name}: 지우기를 풀었습니다.`);
+      if (marking) go(1);
+      return;
+    }
     if ((e.key !== "PageUp" && e.key !== "PageDown") || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
     go(e.key === "PageUp" ? -1 : 1);
@@ -660,151 +699,172 @@ export default function App() {
     setStatus("saving");
     setResults({});
     setNotice("");
-    let out = base;
-    if (base && saveMode === "folder") {
-      try {
-        out = await base.getDirectoryHandle(folderName, { create: true });
-      } catch (err) {
-        setNotice(`"${folderName}" 폴더를 만들지 못해 다운로드 폴더로 받습니다. ${explainSaveError(err).text}`);
-        out = null;
-      }
-    }
-    const existing = out ? await namesIn(out).catch(() => new Set()) : new Set();
+    // 사진이 든 폴더마다 따로 저장한다 (안의 폴더까지 읽었으면 사진마다 제 폴더에. 2026-12-01).
+    // 폴더를 골랐으면 그 사진이 든 폴더(photo.dir), 사진을 골랐으면 물은 폴더(base)다. 쓸 수 없으면 dir이 null(다운로드)
     const sized = (photo, crop) => ({ crop, size: croppedSize(photo.size.width, photo.size.height, crop) });
-    // 원본 자리에 저장할 때: 자를 사진과 지울 사진의 원본은 먼저 옮기므로 그 이름은 빈다
     const replacing = saveMode === "replace" && Boolean(base);
-    const freed = new Set(replacing ? [...chosen.filter((p) => cutsOf(p).length), ...removing].map((p) => p.name.toLowerCase()) : []);
-    const plan = planSaves(
-      chosen.map((p) => ({ id: p.id, name: p.name, type: p.type, ...sized(p, cropOf(p)), more: moreOf(p).map((crop) => sized(p, crop)) })),
-      { mode: saveMode, suffix, existing, webp: canWebp, format: settings.format, freed },
-    );
-    const byId = new Map(chosen.map((p) => [p.id, p]));
+    const dirOf = (photo) => (base ? (photo.dir ?? base) : null);
+    const groupsByKey = new Map();
+    const groupOf = (photo) => {
+      const key = base ? (photo.path ?? []).join("/") : "";
+      if (!groupsByKey.has(key)) groupsByKey.set(key, { key, dir: dirOf(photo), photos: [], removing: [], holders: {} });
+      return groupsByKey.get(key);
+    };
+    for (const photo of chosen) groupOf(photo).photos.push(photo);
+    for (const photo of removing) groupOf(photo).removing.push(photo);
+    const groups = [...groupsByKey.values()];
     const movedIds = new Set();
-    // 원본을 옮겨 둘 폴더("원본"·"지운 사진")와 그 안의 이름들. 처음 쓸 때 만든다
-    const holders = {};
-    const holder = async (name) => {
-      holders[name] ??= (async () => {
-        const dir = await base.getDirectoryHandle(name, { create: true });
+    const undoMoves = [];
+    // 그 폴더 안의 "원본"·"지운 사진" 폴더와 그 안의 이름들. 처음 쓸 때 만든다
+    const holder = async (group, name) => {
+      group.holders[name] ??= (async () => {
+        const dir = await group.dir.getDirectoryHandle(name, { create: true });
         return { dir, taken: await namesIn(dir) };
       })();
-      return holders[name];
+      return group.holders[name];
     };
-    for (const [k, item] of plan.entries()) {
+    const total = chosen.length;
+    let k = 0;
+    for (const group of groups) {
       if (stopRef.current) break;
-      const photo = byId.get(item.id);
-      setProgress({ done: k, total: plan.length, name: photo.name });
-      if (item.action === "skip") {
-        setResult(item.id, { type: "skipped" });
-        continue;
-      }
-      try {
-        const file = await photo.load();
-        // 저장할 조각들: 자를 곳이 여럿이면 곳마다 하나씩, 아니면 하나 (자르지 않으면 원본 그대로)
-        const pieces = item.parts ?? [{ name: item.name, crop: item.action === "crop" ? item.crop : null, overwrite: item.overwrite }];
-        // 먼저 모두 만든다. 원본 자리에 저장할 때는 원본을 옮긴 뒤에는 그 파일을 읽지 못한다
-        const made = [];
-        for (const piece of pieces) {
-          if (!piece.crop) {
-            made.push({ piece, blob: file, size: croppedSize(photo.size.width, photo.size.height, ZERO) });
-            continue;
-          }
-          const type = outputType(photo.name, file.type, croppedSize(photo.size.width, photo.size.height, piece.crop), { webp: canWebp, format: settings.format });
-          // 품질은 저장할 형식에 따라: JPG는 JPG 품질, WebP는 WebP 품질 (PNG는 쓰지 않는다)
-          const cropped = await cropFile(file, piece.crop, type, type.mime === "image/webp" ? settings.webpQuality : settings.quality);
-          if (cropped.error) throw new Error(cropped.error);
-          made.push({ piece, blob: cropped.blob, size: { width: cropped.width, height: cropped.height }, tooBig: Boolean(type.tooBig) });
+      let out = group.dir;
+      if (out && saveMode === "folder" && group.photos.length) {
+        try {
+          out = await group.dir.getDirectoryHandle(folderName, { create: true });
+        } catch (err) {
+          setNotice(`"${folderName}" 폴더를 만들지 못해 다운로드 폴더로 받습니다. ${explainSaveError(err).text}`);
+          out = null;
         }
-        // 원본 자리에 저장: 원본을 "원본" 폴더로 옮겨 이름을 비운다. 옮기지 못하면 아무것도 저장하지 않는다
-        let kept = null;
-        if (replacing && item.action === "crop") {
-          const keep = await holder(KEEP_FOLDER);
-          const keptName = moveName(photo.name, keep.taken);
-          try {
-            await photo.handle.move(keep.dir, keptName);
-          } catch (err) {
-            throw new Error(`원본을 "${KEEP_FOLDER}" 폴더로 옮기지 못해 저장하지 않았습니다. ${explainSaveError(err).text}`);
+      }
+      const existing = out ? await namesIn(out).catch(() => new Set()) : new Set();
+      // 원본 자리에 저장할 때: 자를 사진과 지울 사진의 원본은 먼저 옮기므로 그 이름은 빈다
+      const freed = new Set(replacing ? [...group.photos.filter((p) => cutsOf(p).length), ...group.removing].map((p) => p.name.toLowerCase()) : []);
+      const plan = planSaves(
+        group.photos.map((p) => ({ id: p.id, name: p.name, type: p.type, ...sized(p, cropOf(p)), more: moreOf(p).map((crop) => sized(p, crop)) })),
+        { mode: saveMode, suffix, existing, webp: canWebp, format: settings.format, freed },
+      );
+      const byId = new Map(group.photos.map((p) => [p.id, p]));
+      for (const item of plan) {
+        if (stopRef.current) break;
+        const photo = byId.get(item.id);
+        setProgress({ done: k++, total, name: photo.label ?? photo.name });
+        if (item.action === "skip") {
+          setResult(item.id, { type: "skipped" });
+          continue;
+        }
+        try {
+          const file = await photo.load();
+          // 저장할 조각들: 자를 곳이 여럿이면 곳마다 하나씩, 아니면 하나 (자르지 않으면 원본 그대로)
+          const pieces = item.parts ?? [{ name: item.name, crop: item.action === "crop" ? item.crop : null, overwrite: item.overwrite }];
+          // 먼저 모두 만든다. 원본 자리에 저장할 때는 원본을 옮긴 뒤에는 그 파일을 읽지 못한다
+          const made = [];
+          for (const piece of pieces) {
+            if (!piece.crop) {
+              made.push({ piece, blob: file, size: croppedSize(photo.size.width, photo.size.height, ZERO) });
+              continue;
+            }
+            const type = outputType(photo.name, file.type, croppedSize(photo.size.width, photo.size.height, piece.crop), { webp: canWebp, format: settings.format });
+            // 품질은 저장할 형식에 따라: JPG는 JPG 품질, WebP는 WebP 품질 (PNG는 쓰지 않는다)
+            const cropped = await cropFile(file, piece.crop, type, type.mime === "image/webp" ? settings.webpQuality : settings.quality);
+            if (cropped.error) throw new Error(cropped.error);
+            made.push({ piece, blob: cropped.blob, size: { width: cropped.width, height: cropped.height }, tooBig: Boolean(type.tooBig) });
           }
-          kept = keptName;
+          // 원본 자리에 저장: 원본을 "원본" 폴더로 옮겨 이름을 비운다. 옮기지 못하면 아무것도 저장하지 않는다
+          let kept = null;
+          if (replacing && item.action === "crop") {
+            const keep = await holder(group, KEEP_FOLDER);
+            const keptName = moveName(photo.name, keep.taken);
+            try {
+              await photo.handle.move(keep.dir, keptName);
+            } catch (err) {
+              throw new Error(`원본을 "${KEEP_FOLDER}" 폴더로 옮기지 못해 저장하지 않았습니다. ${explainSaveError(err).text}`);
+            }
+            kept = keptName;
+            movedIds.add(photo.id);
+          }
+          const done = [];
+          let stopped = false;
+          for (const { piece, blob, size, tooBig } of made) {
+            const one = { name: piece.name, ...size, bytes: blob.size, overwrite: piece.overwrite, saved: false, tooBig };
+            if (out) {
+              const saved = await saveToFolder(out, piece.name, blob, {
+                stopped: () => stopRef.current,
+                hold: (writable) => {
+                  savingRef.current = writable;
+                },
+              });
+              if (saved.cancelled) {
+                stopped = true;
+                break;
+              }
+              if (saved.ok) one.saved = true;
+              else {
+                download(blob, piece.name);
+                one.reason = explainSaveError(saved.error);
+              }
+            } else download(blob, piece.name);
+            done.push(one);
+          }
+          // 원본 자리에 하나도 저장하지 못했으면(다운로드로 받았거나 멈춤) 옮긴 원본을 제자리로 돌려놓는다
+          if (kept && !done.some((one) => one.saved)) {
+            const keep = await holder(group, KEEP_FOLDER);
+            try {
+              await photo.handle.move(group.dir, photo.name);
+              keep.taken.delete(kept.toLowerCase());
+              kept = null;
+              movedIds.delete(photo.id);
+            } catch {
+              // 돌려놓지 못하면 원본은 "원본" 폴더에 남는다 (결과 줄에 그 이름이 보인다)
+            }
+          }
+          if (stopped) {
+            setResult(item.id, { type: "cancelled", kept });
+            break;
+          }
+          // views: 폴더에 저장한 조각의 이름들 (결과 줄의 "보기"가 dir에서 연다)
+          setResult(item.id, {
+            type: done.every((one) => one.saved) ? "saved" : "download",
+            name: partRange(done.map((one) => one.name)),
+            width: done[0].width,
+            height: done[0].height,
+            bytes: done.reduce((sum, one) => sum + one.bytes, 0),
+            pieces: done.length,
+            copied: item.action === "copy",
+            overwrite: done.some((one) => one.overwrite),
+            reason: done.find((one) => one.reason)?.reason,
+            views: done.filter((one) => one.saved).map((one) => one.name),
+            dir: out,
+            kept,
+            tooBig: done.some((one) => one.tooBig),
+          });
+          // 원본 자리에 저장했으면 되돌릴 수 있게 적어 둔다: 저장한 조각을 지우고 원본을 제자리로
+          if (kept) undoMoves.push({ photoId: photo.id, handle: photo.handle, dir: group.dir, name: photo.name, made: done.filter((one) => one.saved).map((one) => one.name) });
+        } catch (err) {
+          setResult(item.id, { type: "error", message: err.message });
+        }
+      }
+      // 지우기로 표시한 사진: 그 폴더 안의 "지운 사진" 폴더로 옮긴다 (브라우저에서 지우면 휴지통을 거치지 않아 되돌릴 수 없다)
+      for (const photo of group.removing) {
+        if (stopRef.current) break;
+        if (!group.dir || !photo.handle) {
+          setResult(photo.id, { type: "error", message: "이 폴더에 쓸 수 없어 옮기지 못했습니다." });
+          continue;
+        }
+        try {
+          const trash = await holder(group, TRASH_FOLDER);
+          const name = moveName(photo.name, trash.taken);
+          await photo.handle.move(trash.dir, name);
           movedIds.add(photo.id);
+          undoMoves.push({ photoId: photo.id, handle: photo.handle, dir: group.dir, name: photo.name, made: [] });
+          setResult(photo.id, { type: "removed", name });
+        } catch (err) {
+          setResult(photo.id, { type: "error", message: `"${TRASH_FOLDER}" 폴더로 옮기지 못했습니다. ${explainSaveError(err).text}` });
         }
-        const done = [];
-        let stopped = false;
-        for (const { piece, blob, size, tooBig } of made) {
-          const one = { name: piece.name, ...size, bytes: blob.size, overwrite: piece.overwrite, saved: false, tooBig };
-          if (out) {
-            const saved = await saveToFolder(out, piece.name, blob, {
-              stopped: () => stopRef.current,
-              hold: (writable) => {
-                savingRef.current = writable;
-              },
-            });
-            if (saved.cancelled) {
-              stopped = true;
-              break;
-            }
-            if (saved.ok) one.saved = true;
-            else {
-              download(blob, piece.name);
-              one.reason = explainSaveError(saved.error);
-            }
-          } else download(blob, piece.name);
-          done.push(one);
-        }
-        // 원본 자리에 하나도 저장하지 못했으면(다운로드로 받았거나 멈춤) 옮긴 원본을 제자리로 돌려놓는다
-        if (kept && !done.some((one) => one.saved)) {
-          const keep = await holder(KEEP_FOLDER);
-          try {
-            await photo.handle.move(base, photo.name);
-            keep.taken.delete(kept.toLowerCase());
-            kept = null;
-            movedIds.delete(photo.id);
-          } catch {
-            // 돌려놓지 못하면 원본은 "원본" 폴더에 남는다 (결과 줄에 그 이름이 보인다)
-          }
-        }
-        if (stopped) {
-          setResult(item.id, { type: "cancelled", kept });
-          break;
-        }
-        // views: 폴더에 저장한 조각의 이름들 (결과 줄의 "보기"가 dir에서 연다)
-        setResult(item.id, {
-          type: done.every((one) => one.saved) ? "saved" : "download",
-          name: partRange(done.map((one) => one.name)),
-          width: done[0].width,
-          height: done[0].height,
-          bytes: done.reduce((sum, one) => sum + one.bytes, 0),
-          pieces: done.length,
-          copied: item.action === "copy",
-          overwrite: done.some((one) => one.overwrite),
-          reason: done.find((one) => one.reason)?.reason,
-          views: done.filter((one) => one.saved).map((one) => one.name),
-          dir: out,
-          kept,
-          tooBig: done.some((one) => one.tooBig),
-        });
-      } catch (err) {
-        setResult(item.id, { type: "error", message: err.message });
-      }
-    }
-    // 지우기로 표시한 사진: 그 폴더 안의 "지운 사진" 폴더로 옮긴다 (브라우저에서 지우면 휴지통을 거치지 않아 되돌릴 수 없다)
-    for (const photo of removing) {
-      if (stopRef.current) break;
-      if (!base || !photo.handle) {
-        setResult(photo.id, { type: "error", message: "이 폴더에 쓸 수 없어 옮기지 못했습니다." });
-        continue;
-      }
-      try {
-        const trash = await holder(TRASH_FOLDER);
-        const name = moveName(photo.name, trash.taken);
-        await photo.handle.move(trash.dir, name);
-        movedIds.add(photo.id);
-        setResult(photo.id, { type: "removed", name });
-      } catch (err) {
-        setResult(photo.id, { type: "error", message: `"${TRASH_FOLDER}" 폴더로 옮기지 못했습니다. ${explainSaveError(err).text}` });
       }
     }
     // 원본을 옮긴 사진은 다시 저장하지 않는다 (그 핸들은 이제 옮긴 자리를 가리킨다)
     if (movedIds.size) setPhotos((list) => list.map((p) => (movedIds.has(p.id) ? { ...p, moved: true } : p)));
+    setLastMoves(undoMoves.length ? undoMoves : null);
     // 저장에 쓴 크기마다의 자를 곳을 기억해 둔다. 다음에 같은 크기의 사진을 열면 처음부터 맞춰져 있다
     setSettings((s) => {
       let sizes = s.sizes;
@@ -813,6 +873,40 @@ export default function App() {
     });
     setProgress(null);
     setStatus("done");
+  }
+
+  // 방금 저장한 것 되돌리기: 원본 자리에 저장한 조각을 지우고, "원본"·"지운 사진" 폴더로 옮긴 원본을 제자리로 돌려놓는다.
+  // 지우는 것은 이 화면이 방금 만든 파일뿐이다 (원본은 옮기기만 한다)
+  async function undoSave() {
+    const moves = lastMoves ?? [];
+    if (!moves.length) return;
+    setStatus("saving");
+    const back = new Set();
+    const failed = [];
+    for (const move of moves) {
+      try {
+        for (const name of move.made) await move.dir.removeEntry(name).catch((err) => (err?.name === "NotFoundError" ? null : Promise.reject(err)));
+        await move.handle.move(move.dir, move.name);
+        back.add(move.photoId);
+      } catch (err) {
+        failed.push(`${move.name}: ${explainSaveError(err).text}`);
+      }
+    }
+    setPhotos((list) => list.map((p) => (back.has(p.id) ? { ...p, moved: false } : p)));
+    setResults((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !back.has(id))));
+    setLastMoves(failed.length ? moves.filter((move) => !back.has(move.photoId)) : null);
+    setNotice(failed.length ? `되돌리지 못한 것: ${failed.join(" · ")}` : `${number(back.size)}장을 저장하기 전으로 되돌렸습니다.`);
+    setStatus("done");
+  }
+
+  // 폴더를 다시 읽는다 (저장한 뒤 이어서 작업하거나, "안의 폴더도 읽기"를 바꿨을 때)
+  async function rereadFolder(deep = settings.subfolders) {
+    if (source?.kind !== "folder" || !source.dir) return;
+    try {
+      await open(await entriesOf(source.dir, deep, folderName), source);
+    } catch (err) {
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
   }
 
   function stop() {
@@ -956,7 +1050,25 @@ export default function App() {
           <input ref={folderInput} type="file" webkitdirectory="" multiple hidden onChange={onFolderInput} />
           <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={onFileInput} />
         </div>
-        <p className="cr-hint">사진이나 폴더 하나를 이 화면에 끌어다 놓아도 됩니다. 폴더는 그 폴더 바로 안의 사진을 읽습니다(안의 폴더는 읽지 않습니다).</p>
+        <label className="cr-check cr-together" title="고른 폴더 안의 폴더에 있는 사진까지 읽습니다. 자른 사진은 사진마다 그 사진이 든 폴더를 기준으로 저장합니다">
+          <input
+            type="checkbox"
+            checked={settings.subfolders}
+            disabled={busy}
+            onChange={(e) => {
+              const deep = e.target.checked;
+              setSettings((s) => ({ ...s, subfolders: deep }));
+              rereadFolder(deep);
+            }}
+          />
+          안의 폴더도 읽기
+        </label>
+        <p className="cr-hint">
+          사진이나 폴더 하나를 이 화면에 끌어다 놓아도 됩니다.{" "}
+          {settings.subfolders
+            ? `폴더는 안의 폴더까지 읽습니다("원본"·"지운 사진"·"${folderName}" 폴더는 빼고). 자른 사진은 사진마다 그 사진이 든 폴더를 기준으로 저장합니다.`
+            : "폴더는 그 폴더 바로 안의 사진을 읽습니다(안의 폴더는 읽지 않습니다)."}
+        </p>
         {notice && (
           <p className="cr-notice" role="alert">
             {notice}
@@ -1015,7 +1127,7 @@ export default function App() {
                             <button type="button" className="cr-row" onClick={() => photo.size && show(photo.id)} disabled={!photo.size}>
                               {photo.size ? <Thumb load={photo.load} width={photo.size.width} height={photo.size.height} crop={cropOf(photo)} /> : <span className="cr-thumb-empty" />}
                               <span className="cr-row-text">
-                                <span className="cr-name">{photo.name}</span>
+                                <span className="cr-name">{photo.label}</span>
                                 {photo.error && <span className="cr-error">{photo.error}</span>}
                                 {own && (together || ownCut || photo.ownMore?.length > 0) && (
                                   <span className="cr-own">
@@ -1060,7 +1172,7 @@ export default function App() {
                 <button type="button" className="secondary" onClick={() => go(-1)} disabled={index <= 0} aria-label="앞 사진">
                   ←
                 </button>
-                <strong className="cr-name">{current.name}</strong>
+                <strong className="cr-name">{current.label}</strong>
                 <span className="cr-muted">
                   {number(index + 1)}/{number(usable.length)}
                 </span>
@@ -1100,6 +1212,15 @@ export default function App() {
                 <button type="button" className="secondary" onClick={undo} disabled={!historyCount}>
                   되돌리기
                 </button>
+                <button type="button" className="secondary" onClick={copyPrevious} disabled={index <= 0} title="바로 앞 사진의 자를 곳을 이 사진에 그대로 씁니다">
+                  앞 사진처럼
+                </button>
+                {current.size.height > current.size.width * 1.5 && (
+                  <label className="cr-check" title="긴 사진을 칸 폭에 맞춰 크게 보고, 칸 안에서 위아래로 스크롤합니다">
+                    <input type="checkbox" checked={settings.fitWidth} onChange={(e) => setSettings((s) => ({ ...s, fitWidth: e.target.checked }))} />
+                    폭에 맞춰 크게 보기
+                  </label>
+                )}
               </div>
               <div className="cr-tools cr-regions">
                 {regions.length > 1 &&
@@ -1137,6 +1258,7 @@ export default function App() {
                 crop={crop}
                 others={regions.map((each, k) => ({ crop: each, n: k + 1 })).filter((_, k) => k !== regionAt)}
                 number={regions.length > 1 ? regionAt + 1 : null}
+                fitWidth={settings.fitWidth && current.size.height > current.size.width * 1.5}
                 onChange={changeCrop}
                 onBegin={() => current && record(current, "drag")}
                 active={active}
@@ -1261,6 +1383,16 @@ export default function App() {
             ) : (
               <button type="button" onClick={save} disabled={!removeCount && (!chosen.length || (saveMode !== "folder" && !cropCount))}>
                 {status === "done" ? "다시 저장하기" : chosen.length ? `${number(chosen.length)}장 저장하기` : "저장하기"}
+              </button>
+            )}
+            {status === "done" && lastMoves && (
+              <button type="button" className="secondary" onClick={undoSave} title="원본 자리에 저장한 사진을 지우고, 원본·지운 사진 폴더로 옮긴 원본을 제자리로 돌려놓습니다">
+                방금 저장한 것 되돌리기
+              </button>
+            )}
+            {status === "done" && source?.kind === "folder" && source.dir && (
+              <button type="button" className="secondary" onClick={() => rereadFolder()} title="폴더를 다시 읽어 이어서 작업합니다">
+                폴더 다시 읽기
               </button>
             )}
             <span className="cr-muted">{summary}</span>

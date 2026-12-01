@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { download } from "../shared/download.js";
-import { partRange } from "../shared/fileNames.js";
+import { inHeldFolder, partRange } from "../shared/fileNames.js";
 import { number } from "../shared/format.js";
 import { JPG_MAX_SIDE, SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.js";
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
@@ -109,6 +109,11 @@ export default function App() {
   const [source, setSource] = useState(null);
   // 체크를 끈 묶음(groupKey). 폴더를 새로 고르면 모두 다시 켠다
   const [unchecked, setUnchecked] = useState(() => new Set());
+  // 묶음에서 뺀 사진 (2026-12-01): "묶음 열쇠::사진 이름". 파일은 건드리지 않고 붙일 때만 뺀다. opened: 사진 목록을 펼친 묶음
+  const [leftOut, setLeftOut] = useState(() => new Set());
+  const [opened, setOpened] = useState(() => new Set());
+  const photoKey = (group, file) => `${groupKey(group)}::${file.name}`;
+  const keptFiles = (group) => group.files.filter((file) => !leftOut.has(photoKey(group, file)));
   const [status, setStatus] = useState("idle"); // idle · scanning · ready · running · done
   const [results, setResults] = useState([]);
   // { index: 묶음 번호, step: 고른 묶음 가운데 몇 번째(0부터), total: 고른 묶음 수, fraction, text }
@@ -177,7 +182,10 @@ export default function App() {
     if (picked) forget(picked);
     setPicked(null);
     setSource({ ...scan, saveDir, askDir });
-    setUnchecked(new Set());
+    // 자르기·형식 바꾸기가 원본을 옮겨 둔 폴더("원본"·"지운 사진")는 처음부터 끈다
+    setUnchecked(new Set(scan.groups.filter((group) => inHeldFolder(group.path)).map(groupKey)));
+    setLeftOut(new Set());
+    setOpened(new Set());
     setResults([]);
     setProgress(null);
     setStatus("ready");
@@ -408,7 +416,8 @@ export default function App() {
     saveDirRef.current = saveDir;
     const cleaned = cleanSuffix(suffix);
     const { groups, names, isOurs } = planGroups(source, cleaned, used, naming, format, [OLD_SUFFIX, ...old]);
-    const chosen = [...groups.keys()].filter((i) => !unchecked.has(groupKey(groups[i])));
+    // 사진을 모두 뺀 묶음은 붙이지 않는다
+    const chosen = [...groups.keys()].filter((i) => !unchecked.has(groupKey(groups[i])) && keptFiles(groups[i]).length);
     // 이번에 저장한 이름(소문자). 뒤의 묶음이 같은 이름을 쓰지 않게 한다
     const savedNow = new Set();
     const toFolder = Boolean(saveDir);
@@ -426,7 +435,7 @@ export default function App() {
       setProgress({ ...at, fraction: 0, text: "사진 여는 중" });
       let result;
       try {
-        const files = await Promise.all(group.files.map((f) => (typeof f.getFile === "function" ? f.getFile() : f)));
+        const files = await Promise.all(keptFiles(group).map((f) => (typeof f.getFile === "function" ? f.getFile() : f)));
         // 쓸 수 없는 이름: 이번에 이미 저장한 이름, 다른 묶음이 쓰기로 한 이름, 고른 폴더에 있는 다른 파일(지난 결과가 아닌 것)
         const others = new Set(names.filter((_, j) => j !== index).map((name) => name.toLowerCase()));
         const blocked = (lower) => savedNow.has(lower) || others.has(lower) || (toFolder && source.existing.has(lower) && !isOurs(lower));
@@ -488,7 +497,7 @@ export default function App() {
     ? planGroups(source, cleaned, used, naming, format, [OLD_SUFFIX, ...old])
     : { groups: [], names: [], avoided: [] };
   const keys = groups.map(groupKey);
-  const checkedCount = keys.filter((k) => !unchecked.has(k)).length;
+  const checkedCount = groups.filter((group, i) => !unchecked.has(keys[i]) && keptFiles(group).length).length;
   const imageCount = groups.reduce((sum, g) => sum + g.files.length, 0);
   const madeCount = results.filter((r) => r?.type === "done").length;
   // 고른 폴더에 저장하지 못해 다운로드로 받은 묶음 수
@@ -707,8 +716,52 @@ export default function App() {
                         <span className="st-folder">
                           {group.path.length ? group.path.join(" / ") : `${source.name} (고른 폴더)`}
                         </span>
-                        <span className="st-muted">사진 {number(group.files.length)}장</span>
+                        <span className="st-muted">
+                          사진 {number(keptFiles(group).length)}장{keptFiles(group).length < group.files.length && ` (${number(group.files.length - keptFiles(group).length)}장 뺌)`}
+                        </span>
                       </label>
+                      <button
+                        type="button"
+                        className="st-pick-toggle"
+                        disabled={running}
+                        aria-expanded={opened.has(keys[i])}
+                        onClick={() =>
+                          setOpened((set) => {
+                            const next = new Set(set);
+                            if (!next.delete(keys[i])) next.add(keys[i]);
+                            return next;
+                          })
+                        }
+                      >
+                        {opened.has(keys[i]) ? "사진 목록 접기" : "사진 빼기"}
+                      </button>
+                      {opened.has(keys[i]) && (
+                        <div className="st-pick-list">
+                          {group.files.map((file) => {
+                            const key = photoKey(group, file);
+                            return (
+                              <div key={key}>
+                                <label>
+                                  <input
+                                    type="checkbox"
+                                    checked={!leftOut.has(key)}
+                                    disabled={running}
+                                    onChange={(e) =>
+                                      setLeftOut((set) => {
+                                        const next = new Set(set);
+                                        if (e.target.checked) next.delete(key);
+                                        else next.add(key);
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  {file.name}
+                                </label>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                       {group.excluded > 0 && (
                         <p className="st-muted st-small st-excluded">
                           이 화면이 전에 만든 그림 {number(group.excluded)}개는 빼고 붙입니다.
