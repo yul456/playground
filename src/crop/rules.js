@@ -1,5 +1,6 @@
 // 사진 자르기의 규칙: 설정, 자를 곳 맞추기, 저장할 이름. 브라우저 API를 쓰지 않아 Node에서 시험할 수 있다
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
+import { JPG_MAX_SIDE, MAX_PIXELS } from "../shared/imageInfo.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 export const STORAGE_KEY = "playground.crop.v1";
@@ -7,10 +8,15 @@ export const STORAGE_KEY = "playground.crop.v1";
 // 자를 수 있는 그림 (크롬이 여는 형식. HEIC는 열지 못한다)
 export const IMAGE_NAME = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 
-// 저장하는 곳: folder(원본이 있는 폴더 안의 새 폴더에 같은 이름으로, 기본) · beside(원본 옆에 이름 뒤에 붙일 말을 붙여)
-export const SAVE_MODES = ["folder", "beside"];
+// 저장하는 곳: folder(원본이 있는 폴더 안의 새 폴더에 같은 이름으로, 기본) · beside(원본 옆에 이름 뒤에 붙일 말을 붙여) ·
+// replace(원본 자리에 같은 이름으로. 원본은 그 폴더 안의 "원본" 폴더로 옮긴다. 폴더를 골랐을 때만. 2026-12-01 사용자 요청)
+export const SAVE_MODES = ["folder", "beside", "replace"];
+// replace일 때 원본을 옮겨 두는 폴더와, 지우기로 한 사진을 옮기는 폴더 (브라우저에서 지우면 휴지통을 거치지 않아 되돌릴 수 없어서 옮긴다)
+export const KEEP_FOLDER = "원본";
+export const TRASH_FOLDER = "지운 사진";
 // 저장 형식 (2026-12-01 사용자 요청): same(원본 형식 그대로, 기본) · png(자른 사진을 모두 PNG로. 다시 압축하지 않아 자른 화소가 그대로 남는다)
-export const FORMATS = ["same", "png"];
+// jpg(같은 날 사용자 요청: PNG를 잘라 JPG로 받기): 자른 사진을 모두 JPG로. 투명한 곳은 흰색이 되고, JPG 한 장에 담지 못하는 크기는 PNG로 저장한다
+export const FORMATS = ["same", "png", "jpg"];
 export const DEFAULT_FOLDER = "자른 사진";
 export const DEFAULT_SUFFIX = "_자름";
 // 크기마다 기억해 두는 자를 곳의 수 (오래된 것부터 버린다)
@@ -51,9 +57,10 @@ export function cleanName(text) {
     .replace(/[. ]+$/, "");
 }
 
-// 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질, format: 저장 형식(FORMATS) }
+// 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질, format: 저장 형식(FORMATS),
+//   together: 같은 크기 사진은 함께 자르기 (2026-12-01부터 처음 값은 끔: 사용자가 사진마다 따로 자르는 일이 더 많다고 했다) }
 export function readSettings(saved) {
-  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, format: FORMATS[0] };
+  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false };
   if (!saved || typeof saved !== "object") return settings;
   if (saved.sizes && typeof saved.sizes === "object") {
     const entries = Object.entries(saved.sizes).filter(([key, crop]) => /^\d+x\d+$/.test(key) && crop && typeof crop === "object");
@@ -68,6 +75,7 @@ export function readSettings(saved) {
   if (typeof saved.suffix === "string") settings.suffix = saved.suffix.slice(0, 100);
   if (JPG_QUALITIES.includes(saved.quality)) settings.quality = saved.quality;
   if (FORMATS.includes(saved.format)) settings.format = saved.format;
+  if (typeof saved.together === "boolean") settings.together = saved.together;
   return settings;
 }
 
@@ -91,9 +99,17 @@ export const WEBP_MAX_SIDE = 16383;
 // PNG·JPG는 원본 화소를 색 변환 없이 풀고 색 정보를 옮긴다(raw). 나머지는 색을 sRGB로 바꿔 푼다.
 // 확장자는 원본의 것을 그대로 쓴다(.jpeg, .PNG 등). size: 자르고 남는 크기. WebP 한 장에 담기에 너무 크면 PNG로 만든다.
 // webp: 이 브라우저가 WebP를 만들 수 있는지. 사파리처럼 만들지 못하는 브라우저(달라고 하면 PNG를 준다)에서는 WebP도 전처럼 PNG로 만든다.
-// format: 사용자가 고른 저장 형식(FORMATS). png면 무엇이든 PNG로 만든다. JPG도 색 변환 없이 풀어(raw) 자른 화소와 색 정보가 그대로 남는다
+// format: 사용자가 고른 저장 형식(FORMATS). png면 무엇이든 PNG로 만든다. JPG도 색 변환 없이 풀어(raw) 자른 화소와 색 정보가 그대로 남는다.
+// jpg면 무엇이든 JPG로 만든다. JPG가 아닌 원본은 색을 sRGB로 바꿔 푼다(넓은 색 영역 PNG의 색 정보를 JPG에 옮기지 않아서).
+// JPG 한 장에 담지 못하는 크기(한 변 65,500px, 화소 수 한계)면 PNG로 만들고 tooBig을 붙인다 (그 줄에 알린다)
 export function outputType(name, type = "", size = null, { webp = true, format = "same" } = {}) {
   const ext = extOf(name);
+  if (format === "jpg") {
+    const isJpg = type === "image/jpeg" || /^\.jpe?g$/i.test(ext);
+    const fitsJpg = !size || (size.width <= JPG_MAX_SIDE && size.height <= JPG_MAX_SIDE && size.width * size.height <= MAX_PIXELS);
+    if (fitsJpg) return { mime: "image/jpeg", ext: isJpg ? ext || ".jpg" : ".jpg", raw: isJpg };
+    return { mime: "image/png", ext: /^\.png$/i.test(ext) ? ext : ".png", raw: isJpg || type === "image/png" || /^\.png$/i.test(ext), tooBig: true };
+  }
   if (type === "image/jpeg" || /^\.jpe?g$/i.test(ext)) return format === "png" ? { mime: "image/png", ext: ".png", raw: true } : { mime: "image/jpeg", ext: ext || ".jpg", raw: true };
   if (type === "image/png" || /^\.png$/i.test(ext)) return { mime: "image/png", ext: ext || ".png", raw: true };
   if (format === "png") return { mime: "image/png", ext: ".png", raw: false };
@@ -103,7 +119,7 @@ export function outputType(name, type = "", size = null, { webp = true, format =
 }
 
 // 이름 뒤에 " (2)", " (3)" …을 붙여 taken(소문자 이름)에 없는 이름을 고른다
-function freeName(base, ext, taken) {
+export function freeName(base, ext, taken) {
   let name = `${base}${ext}`;
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n})${ext}`;
   return name;
@@ -116,11 +132,15 @@ function freeName(base, ext, taken) {
 // mode folder: 새 폴더에 같은 이름으로 저장한다. 자를 곳이 없는 사진은 원본 그대로 복사한다(그 폴더만으로 한 벌이 되게).
 //   그 폴더에 같은 이름이 있으면 덮어쓴다(overwrite 표시). 이번에 저장할 것끼리 이름이 겹치면 번호를 붙인다
 // mode beside: 원본 옆에 이름 뒤에 붙일 말을 붙여 저장한다. 자를 곳이 없는 사진은 건너뛴다. 원본이나 다른 파일을 덮어쓰지 않는다.
+// mode replace: 원본 자리에 같은 이름으로 저장한다(원본은 부르는 쪽이 먼저 옮긴다). 자를 곳이 없는 사진은 건너뛴다(그대로 둔다).
+//   freed: 저장 전에 옮겨져 비는 이름들(소문자. 자를 사진과 지울 사진의 원본). 그 밖의 파일은 덮어쓰지 않는다
+//   (확장자가 바뀌어 다른 파일과 겹치면 번호를 붙인다)
 // existing: 저장할 폴더에 이미 있는 파일 이름(소문자), webp·format: outputType에 넘긴다 (WebP를 만들 수 있는지, 고른 저장 형식).
 // 저장 형식을 PNG로 골라도 자르지 않는 사진은 형식을 바꾸지 않고 그대로 복사한다
 // 돌려주는 것: [{ id, action: crop · copy · skip, name, overwrite, crop: 자를 곳(action이 crop일 때) }]
-export function planSaves(items, { mode, suffix = "", existing = new Set(), webp = true, format = "same" }) {
-  const taken = new Set(mode === "beside" ? existing : []);
+export function planSaves(items, { mode, suffix = "", existing = new Set(), webp = true, format = "same", freed = new Set() }) {
+  const taken = new Set(mode === "beside" || mode === "replace" ? existing : []);
+  if (mode === "replace") for (const name of freed) taken.delete(name);
   return items.map((rawItem) => {
     // 자를 곳들 (자르지 않는 곳은 세지 않는다). 둘 이상이면 곳마다 번호를 붙여 따로 저장한다
     const regions = [{ crop: rawItem.crop, size: rawItem.size }, ...(rawItem.more ?? [])].filter((region) => !isZero(region.crop));
@@ -141,7 +161,7 @@ export function planSaves(items, { mode, suffix = "", existing = new Set(), webp
     // 한 곳뿐이면 그곳을 쓴다 (첫 곳은 자르지 않고 더한 곳만 정했을 수 있다)
     const item = regions.length ? { ...rawItem, ...regions[0] } : rawItem;
     const zero = isZero(item.crop);
-    if (zero && mode === "beside") return { id: item.id, action: "skip", name: "" };
+    if (zero && (mode === "beside" || mode === "replace")) return { id: item.id, action: "skip", name: "" };
     if (zero) {
       const name = freeName(baseOf(item.name), extOf(item.name), taken);
       taken.add(name.toLowerCase());

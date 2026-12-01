@@ -13,6 +13,7 @@ import {
   cleanName,
   croppedSize,
   DEFAULT_FOLDER,
+  freeName,
   IMAGE_NAME,
   isZero,
   outputType,
@@ -22,6 +23,8 @@ import {
   SIDES,
   sizeKey,
   STORAGE_KEY,
+  KEEP_FOLDER,
+  TRASH_FOLDER,
   ZERO,
 } from "./rules.js";
 import { fitAt, trimMargins } from "./regions.js";
@@ -62,9 +65,10 @@ function loadSettings() {
 
 let seq = 1;
 // 사진 하나: { id, name, type, size: { width, height }(보이는 크기), bytes, error, own: 이 사진만의 자를 곳(없으면 같은 크기의 값),
-//   ownMore: 이 사진만의 더 자를 곳들(own일 때만 쓴다), checked, load() }
+//   ownMore: 이 사진만의 더 자를 곳들(own일 때만 쓴다), checked, load(),
+//   remove: 지우기로 표시함(저장할 때 "지운 사진" 폴더로 옮긴다), moved: 저장하며 원본을 옮겼다(다시 저장하지 않는다) }
 function newPhoto({ name, handle = null, file = null }) {
-  const photo = { id: `p${seq++}`, name, type: file?.type ?? "", size: null, bytes: file?.size ?? 0, error: "", own: null, ownMore: [], checked: true };
+  const photo = { id: `p${seq++}`, name, type: file?.type ?? "", size: null, bytes: file?.size ?? 0, error: "", own: null, ownMore: [], checked: true, remove: false, moved: false };
   photo.load = () => (file ? Promise.resolve(file) : handle.getFile());
   photo.handle = handle;
   return photo;
@@ -100,6 +104,14 @@ async function pixelsOf(file) {
 // 되돌리기에 남길 고친 기록의 수와, 이 시간(ms) 안에 이어서 누른 화살표 키·숫자 칸 고치기는 한 번으로 친다
 const HISTORY = 100;
 const HISTORY_GAP = 700;
+
+// 원본에서 옮길 이름: 그 폴더(dir)에 없는 이름 (소문자 taken을 함께 고친다)
+function moveName(name, taken) {
+  const ext = /\.[^.]+$/.exec(name)?.[0] ?? "";
+  const picked = freeName(name.slice(0, name.length - ext.length), ext, taken);
+  taken.add(picked.toLowerCase());
+  return picked;
+}
 
 // 그 폴더에 있는 이름들 (소문자)
 async function namesIn(dir) {
@@ -225,9 +237,14 @@ export default function App() {
   const current = photos.find((p) => p.id === currentId) ?? null;
   currentRef.current = current;
   const keyOf = (photo) => sizeKey(photo.size.width, photo.size.height);
-  const cropOf = (photo) => (photo?.size ? clampCrop(photo.own ?? crops[keyOf(photo)] ?? ZERO, photo.size.width, photo.size.height) : ZERO);
-  // 그 사진에서 더 자를 곳들 (첫 곳 다음부터). 이 사진만 따로 자르기로 했으면 그 사진의 것, 아니면 같은 크기의 것
-  const moreOf = (photo) => (photo?.size ? ((photo.own ? photo.ownMore : more[keyOf(photo)]) ?? []).map((crop) => clampCrop(crop, photo.size.width, photo.size.height)) : []);
+  // 그 사진만의 자를 곳을 쓰는지: "같은 크기 사진은 함께 자르기"를 껐거나(2026-12-01부터 처음 값), 이 사진만 따로 자르기로 했을 때
+  const together = settings.together;
+  const isOwn = (photo) => Boolean(photo?.own) || !together;
+  // 원본 자리에 같은 이름으로 저장하는 것은 폴더를 골랐을 때만 된다 (고른 사진은 그 폴더에 쓸 권한이 없다). 아니면 새 폴더 방식으로
+  const saveMode = settings.saveMode === "replace" && source?.kind !== "folder" ? "folder" : settings.saveMode;
+  const cropOf = (photo) => (photo?.size ? clampCrop((isOwn(photo) ? photo.own : crops[keyOf(photo)]) ?? ZERO, photo.size.width, photo.size.height) : ZERO);
+  // 그 사진에서 더 자를 곳들 (첫 곳 다음부터). 그 사진만의 것을 쓰면 그 사진의 것, 아니면 같은 크기의 것
+  const moreOf = (photo) => (photo?.size ? ((isOwn(photo) ? photo.ownMore : more[keyOf(photo)]) ?? []).map((crop) => clampCrop(crop, photo.size.width, photo.size.height)) : []);
   // 그 사진의 자를 곳 모두 (첫 곳이 맨 앞)
   const regionsOf = (photo) => [cropOf(photo), ...moreOf(photo)];
   // 자르지 않는 곳(네 쪽 모두 0)을 뺀, 실제로 자를 곳들
@@ -446,7 +463,7 @@ export default function App() {
   function record(photo, kind) {
     const now = Date.now();
     const last = historyRef.current.at(-1);
-    const own = Boolean(photo.own);
+    const own = isOwn(photo);
     const typing =
       kind === "key" && lastKindRef.current === "key" && last?.photoId === photo.id && last.own === own && last.region === regionAt && now - recordedRef.current < HISTORY_GAP;
     recordedRef.current = now;
@@ -490,13 +507,24 @@ export default function App() {
     if (SIDES.every((side) => crop[side] === set[regionAt][side])) return;
     if (kind !== "live") record(current, kind);
     set[regionAt] = crop;
-    applySet(current.id, keyOf(current), Boolean(current.own), set);
-    if (!current.own && regionAt === 0) setOrigins((all) => ({ ...all, [keyOf(current)]: "edited" }));
+    applySet(current.id, keyOf(current), isOwn(current), set);
+    if (!isOwn(current) && regionAt === 0) setOrigins((all) => ({ ...all, [keyOf(current)]: "edited" }));
   }
 
   // 사진을 푸느라 기다린 뒤에 고칠 때(pickAt·trimEdges)는 그때의 것으로 고친다. 기다리기 전의 것으로 고치면,
   // 큰 사진을 푸는 동안 "한 곳 더"로 더한 곳이 사라진다 (2026-12-01 검토에서 찾음)
   changeCropRef.current = changeCrop;
+
+  // "같은 크기 사진은 함께 자르기"를 켜고 끈다. 끌 때는 같은 크기에 정해 둔 곳을 사진마다 옮겨 두어, 화면에 보이던 자를 곳이 그대로 남는다.
+  // 켤 때는 사진마다 정한 곳을 "이 사진만 따로"로 남긴다 (같은 크기로 묶으려면 그 사진에서 그 칸을 끈다)
+  function setTogether(on) {
+    if (!on) {
+      setPhotos((list) =>
+        list.map((p) => (p.own || !p.size ? p : { ...p, own: clampCrop(crops[keyOf(p)] ?? ZERO, p.size.width, p.size.height), ownMore: more[keyOf(p)] ?? [] })),
+      );
+    }
+    changeSettings({ together: on });
+  }
 
   function toggleOwn() {
     if (!current?.size) return;
@@ -511,7 +539,7 @@ export default function App() {
     if (!current?.size) return;
     record(current, "action");
     const set = regionsOf(current);
-    applySet(current.id, keyOf(current), Boolean(current.own), [...set, { ...ZERO }]);
+    applySet(current.id, keyOf(current), isOwn(current), [...set, { ...ZERO }]);
     setRegion(set.length);
     setEditorNote(`${set.length + 1}번 곳을 더했습니다. 사진을 눌러 맞추거나 자를 줄을 끌어 정하세요.`);
   }
@@ -522,7 +550,7 @@ export default function App() {
     const set = regionsOf(current);
     if (set.length < 2) return;
     record(current, "action");
-    applySet(current.id, keyOf(current), Boolean(current.own), set.filter((_, k) => k !== regionAt));
+    applySet(current.id, keyOf(current), isOwn(current), set.filter((_, k) => k !== regionAt));
     setRegion(Math.max(0, regionAt - 1));
     setEditorNote(`${regionAt + 1}번 곳을 뺐습니다.`);
   }
@@ -596,11 +624,21 @@ export default function App() {
     setPhotos((list) => list.map((p) => (p.id === id ? { ...p, checked } : p)));
   }
 
+  // 지우기로 표시하거나 푼다 (2026-12-01 사용자 요청). 저장하기를 누를 때 그 폴더 안의 "지운 사진" 폴더로 옮긴다
+  function setRemove(id, remove) {
+    setPhotos((list) => list.map((p) => (p.id === id ? { ...p, remove } : p)));
+    if (status === "done") {
+      setResults({});
+      setStatus("ready");
+    }
+  }
+
   const setResult = (id, result) => setResults((all) => ({ ...all, [id]: result }));
 
   async function save() {
-    const chosen = photos.filter((p) => p.checked && p.size);
-    if (!chosen.length) return;
+    const chosen = photos.filter((p) => p.checked && p.size && !p.remove && !p.moved);
+    const removing = source.kind === "folder" ? photos.filter((p) => p.remove && !p.moved) : [];
+    if (!chosen.length && !removing.length) return;
     // 고른 사진의 폴더에는 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 그 폴더를 그대로 고르면 원본이 있는 곳이다.
     // 이 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
     // 쓰기를 막아 둔 브라우저면 묻지 않고 다운로드로 받는다 (shared/folderAccess.js)
@@ -622,7 +660,7 @@ export default function App() {
     setResults({});
     setNotice("");
     let out = base;
-    if (base && settings.saveMode === "folder") {
+    if (base && saveMode === "folder") {
       try {
         out = await base.getDirectoryHandle(folderName, { create: true });
       } catch (err) {
@@ -632,11 +670,24 @@ export default function App() {
     }
     const existing = out ? await namesIn(out).catch(() => new Set()) : new Set();
     const sized = (photo, crop) => ({ crop, size: croppedSize(photo.size.width, photo.size.height, crop) });
+    // 원본 자리에 저장할 때: 자를 사진과 지울 사진의 원본은 먼저 옮기므로 그 이름은 빈다
+    const replacing = saveMode === "replace" && Boolean(base);
+    const freed = new Set(replacing ? [...chosen.filter((p) => cutsOf(p).length), ...removing].map((p) => p.name.toLowerCase()) : []);
     const plan = planSaves(
       chosen.map((p) => ({ id: p.id, name: p.name, type: p.type, ...sized(p, cropOf(p)), more: moreOf(p).map((crop) => sized(p, crop)) })),
-      { mode: settings.saveMode, suffix, existing, webp: canWebp, format: settings.format },
+      { mode: saveMode, suffix, existing, webp: canWebp, format: settings.format, freed },
     );
     const byId = new Map(chosen.map((p) => [p.id, p]));
+    const movedIds = new Set();
+    // 원본을 옮겨 둘 폴더("원본"·"지운 사진")와 그 안의 이름들. 처음 쓸 때 만든다
+    const holders = {};
+    const holder = async (name) => {
+      holders[name] ??= (async () => {
+        const dir = await base.getDirectoryHandle(name, { create: true });
+        return { dir, taken: await namesIn(dir) };
+      })();
+      return holders[name];
+    };
     for (const [k, item] of plan.entries()) {
       if (stopRef.current) break;
       const photo = byId.get(item.id);
@@ -649,18 +700,35 @@ export default function App() {
         const file = await photo.load();
         // 저장할 조각들: 자를 곳이 여럿이면 곳마다 하나씩, 아니면 하나 (자르지 않으면 원본 그대로)
         const pieces = item.parts ?? [{ name: item.name, crop: item.action === "crop" ? item.crop : null, overwrite: item.overwrite }];
+        // 먼저 모두 만든다. 원본 자리에 저장할 때는 원본을 옮긴 뒤에는 그 파일을 읽지 못한다
+        const made = [];
+        for (const piece of pieces) {
+          if (!piece.crop) {
+            made.push({ piece, blob: file, size: croppedSize(photo.size.width, photo.size.height, ZERO) });
+            continue;
+          }
+          const type = outputType(photo.name, file.type, croppedSize(photo.size.width, photo.size.height, piece.crop), { webp: canWebp, format: settings.format });
+          const cropped = await cropFile(file, piece.crop, type, settings.quality);
+          if (cropped.error) throw new Error(cropped.error);
+          made.push({ piece, blob: cropped.blob, size: { width: cropped.width, height: cropped.height }, tooBig: Boolean(type.tooBig) });
+        }
+        // 원본 자리에 저장: 원본을 "원본" 폴더로 옮겨 이름을 비운다. 옮기지 못하면 아무것도 저장하지 않는다
+        let kept = null;
+        if (replacing && item.action === "crop") {
+          const keep = await holder(KEEP_FOLDER);
+          const keptName = moveName(photo.name, keep.taken);
+          try {
+            await photo.handle.move(keep.dir, keptName);
+          } catch (err) {
+            throw new Error(`원본을 "${KEEP_FOLDER}" 폴더로 옮기지 못해 저장하지 않았습니다. ${explainSaveError(err).text}`);
+          }
+          kept = keptName;
+          movedIds.add(photo.id);
+        }
         const done = [];
         let stopped = false;
-        for (const piece of pieces) {
-          let blob = file;
-          let made = croppedSize(photo.size.width, photo.size.height, ZERO);
-          if (piece.crop) {
-            const cropped = await cropFile(file, piece.crop, outputType(photo.name, file.type, croppedSize(photo.size.width, photo.size.height, piece.crop), { webp: canWebp, format: settings.format }), settings.quality);
-            if (cropped.error) throw new Error(cropped.error);
-            blob = cropped.blob;
-            made = { width: cropped.width, height: cropped.height };
-          }
-          const one = { name: piece.name, ...made, bytes: blob.size, overwrite: piece.overwrite, saved: false };
+        for (const { piece, blob, size, tooBig } of made) {
+          const one = { name: piece.name, ...size, bytes: blob.size, overwrite: piece.overwrite, saved: false, tooBig };
           if (out) {
             const saved = await saveToFolder(out, piece.name, blob, {
               stopped: () => stopRef.current,
@@ -680,8 +748,20 @@ export default function App() {
           } else download(blob, piece.name);
           done.push(one);
         }
+        // 원본 자리에 하나도 저장하지 못했으면(다운로드로 받았거나 멈춤) 옮긴 원본을 제자리로 돌려놓는다
+        if (kept && !done.some((one) => one.saved)) {
+          const keep = await holder(KEEP_FOLDER);
+          try {
+            await photo.handle.move(base, photo.name);
+            keep.taken.delete(kept.toLowerCase());
+            kept = null;
+            movedIds.delete(photo.id);
+          } catch {
+            // 돌려놓지 못하면 원본은 "원본" 폴더에 남는다 (결과 줄에 그 이름이 보인다)
+          }
+        }
         if (stopped) {
-          setResult(item.id, { type: "cancelled" });
+          setResult(item.id, { type: "cancelled", kept });
           break;
         }
         // views: 폴더에 저장한 조각의 이름들 (결과 줄의 "보기"가 dir에서 연다)
@@ -697,11 +777,32 @@ export default function App() {
           reason: done.find((one) => one.reason)?.reason,
           views: done.filter((one) => one.saved).map((one) => one.name),
           dir: out,
+          kept,
+          tooBig: done.some((one) => one.tooBig),
         });
       } catch (err) {
         setResult(item.id, { type: "error", message: err.message });
       }
     }
+    // 지우기로 표시한 사진: 그 폴더 안의 "지운 사진" 폴더로 옮긴다 (브라우저에서 지우면 휴지통을 거치지 않아 되돌릴 수 없다)
+    for (const photo of removing) {
+      if (stopRef.current) break;
+      if (!base || !photo.handle) {
+        setResult(photo.id, { type: "error", message: "이 폴더에 쓸 수 없어 옮기지 못했습니다." });
+        continue;
+      }
+      try {
+        const trash = await holder(TRASH_FOLDER);
+        const name = moveName(photo.name, trash.taken);
+        await photo.handle.move(trash.dir, name);
+        movedIds.add(photo.id);
+        setResult(photo.id, { type: "removed", name });
+      } catch (err) {
+        setResult(photo.id, { type: "error", message: `"${TRASH_FOLDER}" 폴더로 옮기지 못했습니다. ${explainSaveError(err).text}` });
+      }
+    }
+    // 원본을 옮긴 사진은 다시 저장하지 않는다 (그 핸들은 이제 옮긴 자리를 가리킨다)
+    if (movedIds.size) setPhotos((list) => list.map((p) => (movedIds.has(p.id) ? { ...p, moved: true } : p)));
     // 저장에 쓴 크기마다의 자를 곳을 기억해 둔다. 다음에 같은 크기의 사진을 열면 처음부터 맞춰져 있다
     setSettings((s) => {
       let sizes = s.sizes;
@@ -744,7 +845,9 @@ export default function App() {
   }
   groups.sort((a, b) => (a.key === "error") - (b.key === "error"));
 
-  const chosen = photos.filter((p) => p.checked && p.size);
+  const chosen = photos.filter((p) => p.checked && p.size && !p.remove && !p.moved);
+  // 지우기로 표시한 사진 (저장할 때 "지운 사진" 폴더로 옮긴다)
+  const removeCount = source?.kind === "folder" ? photos.filter((p) => p.remove && !p.moved).length : 0;
   const cropCount = chosen.filter((p) => cutsOf(p).length).length;
   const plainCount = chosen.length - cropCount;
   // 여러 곳을 잘라 곳마다 따로 저장할 사진 수
@@ -756,6 +859,8 @@ export default function App() {
   const savedCount = all.filter((r) => r.type === "saved").length;
   const downloadCount = all.filter((r) => r.type === "download").length;
   const failCount = all.filter((r) => r.type === "error").length;
+  const removedCount = all.filter((r) => r.type === "removed").length;
+  const keptCount = all.filter((r) => r.kept).length;
   // 고치고 있는 사진의 자를 곳들과 지금 고치는 곳
   const regions = current?.size ? regionsOf(current) : [ZERO];
   const crop = regions[regionAt] ?? ZERO;
@@ -763,7 +868,9 @@ export default function App() {
   const left = current?.size ? croppedSize(current.size.width, current.size.height, crop) : null;
 
   let saveWhere;
-  if (settings.saveMode === "folder") {
+  if (saveMode === "replace") {
+    saveWhere = `자른 사진을 "${source?.name}" 폴더의 원본 자리에 같은 이름으로 저장합니다. 원본은 그 안의 "${KEEP_FOLDER}" 폴더로 옮기고, 자르지 않은 사진은 그대로 둡니다.`;
+  } else if (saveMode === "folder") {
     saveWhere =
       source?.kind === "folder"
         ? `"${source.name}" 폴더 안에 "${folderName}" 폴더를 만들어 같은 이름으로 저장합니다. 원본은 그대로 둡니다.`
@@ -786,13 +893,17 @@ export default function App() {
     if (savedCount) parts.push(`${number(savedCount)}장을 저장했습니다`);
     if (downloadCount) parts.push(`${number(downloadCount)}장은 다운로드 폴더로 받았습니다`);
     if (failCount) parts.push(`${number(failCount)}장은 만들지 못했습니다`);
+    if (keptCount) parts.push(`원본 ${number(keptCount)}장은 "${KEEP_FOLDER}" 폴더로 옮겼습니다`);
+    if (removedCount) parts.push(`${number(removedCount)}장은 "${TRASH_FOLDER}" 폴더로 옮겼습니다`);
     summary = parts.length ? `${parts.join(". ")}.` : "저장한 사진이 없습니다.";
-  } else if (chosen.length) {
-    summary =
-      settings.saveMode === "folder"
-        ? `${number(cropCount)}장을 잘라 저장합니다.${plainCount ? ` 자를 곳이 없는 ${number(plainCount)}장은 그대로 복사합니다.` : ""}`
-        : `${number(cropCount)}장을 잘라 저장합니다.${plainCount ? ` 자를 곳이 없는 ${number(plainCount)}장은 건너뜁니다.` : ""}`;
+  } else if (chosen.length || removeCount) {
+    if (!chosen.length) summary = "";
+    else if (saveMode === "folder") summary = `${number(cropCount)}장을 잘라 저장합니다.${plainCount ? ` 자를 곳이 없는 ${number(plainCount)}장은 그대로 복사합니다.` : ""}`;
+    else if (saveMode === "replace") summary = `${number(cropCount)}장을 잘라 같은 이름으로 바꿉니다.${plainCount ? ` 자를 곳이 없는 ${number(plainCount)}장은 그대로 둡니다.` : ""}`;
+    else summary = `${number(cropCount)}장을 잘라 저장합니다.${plainCount ? ` 자를 곳이 없는 ${number(plainCount)}장은 건너뜁니다.` : ""}`;
     if (manyCount) summary += ` 여러 곳을 자르는 ${number(manyCount)}장은 곳마다 따로 저장합니다(이름_1, 이름_2 …).`;
+    if (removeCount) summary += ` 지우기로 한 ${number(removeCount)}장은 "${TRASH_FOLDER}" 폴더로 옮깁니다.`;
+    summary = summary.trim();
   }
 
   const resultText = (result) => {
@@ -803,12 +914,15 @@ export default function App() {
         <span className={result.type === "saved" ? "cr-ok" : "cr-warn"} title={result.reason?.detail}>
           {where} · {result.name} · {result.pieces > 1 ? `${number(result.pieces)}곳` : `${number(result.width)}×${number(result.height)}`} · {fileSize(result.bytes)}
           {result.overwrite && " · 덮어씀"}
+          {result.kept && ` · 원본은 ${KEEP_FOLDER}/${result.kept}`}
+          {result.tooBig && " · JPG 한 장에 담기에 너무 커서 PNG로 저장"}
           {result.reason && ` · ${result.reason.text}`}
         </span>
       );
     }
-    if (result.type === "skipped") return <span className="cr-muted">자를 곳이 없어 건너뜀</span>;
-    if (result.type === "cancelled") return <span className="cr-muted">멈춤</span>;
+    if (result.type === "removed") return <span className="cr-ok">{TRASH_FOLDER} 폴더로 옮김 · {result.name}</span>;
+    if (result.type === "skipped") return <span className="cr-muted">{saveMode === "replace" ? "자를 곳이 없어 그대로 둠" : "자를 곳이 없어 건너뜀"}</span>;
+    if (result.type === "cancelled") return <span className="cr-muted">멈춤{result.kept && ` · 원본은 ${KEEP_FOLDER}/${result.kept}`}</span>;
     return <span className="cr-error">만들지 못함: {result.message}</span>;
   };
 
@@ -818,8 +932,8 @@ export default function App() {
       <header>
         <h1>사진 자르기</h1>
         <p className="subtitle">
-          사진 속 직선 경계(테두리, 화면 캡처의 위아래 띠 등)에 맞춰 위·아래·옆을 화소 단위로 정확히 잘라 냅니다. 같은 크기의 사진은
-          한꺼번에 자르고, 한 장씩 고친 뒤 한 번에 저장합니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
+          사진 속 직선 경계(테두리, 화면 캡처의 위아래 띠 등)에 맞춰 위·아래·옆을 화소 단위로 정확히 잘라 냅니다. 한 장씩 고친 뒤 한
+          번에 저장하고, 같은 크기의 사진을 한꺼번에 자를 수도 있습니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
         </p>
       </header>
 
@@ -862,6 +976,10 @@ export default function App() {
                 사진 {number(usable.length)}장 · 크기 {number(groups.filter((g) => g.key !== "error").length)}가지
               </span>
             </div>
+            <label className="cr-check cr-together" title="켜면 같은 크기의 사진에 같은 자를 곳이 함께 적용됩니다. 끄면 사진마다 따로 정합니다">
+              <input type="checkbox" checked={together} disabled={status === "saving"} onChange={(e) => setTogether(e.target.checked)} />
+              같은 크기 사진은 함께 자르기
+            </label>
             <div className="cr-list">
               {groups.map((group) => {
                 const groupCrop = group.size ? clampCrop(crops[group.key] ?? ZERO, group.size.width, group.size.height) : ZERO;
@@ -871,20 +989,24 @@ export default function App() {
                     <div className="cr-group-head">
                       <strong>{group.size ? `${number(group.size.width)}×${number(group.size.height)}` : "열지 못한 사진"}</strong>
                       <span>
-                        {number(group.photos.length)}장{group.size && ` · ${cut.length ? `${cut.join(" · ")}px 자름` : "자를 곳 없음"}`}
-                        {more[group.key]?.length > 0 && ` · 모두 ${number(more[group.key].length + 1)}곳`}
+                        {number(group.photos.length)}장{together && group.size && ` · ${cut.length ? `${cut.join(" · ")}px 자름` : "자를 곳 없음"}`}
+                        {together && more[group.key]?.length > 0 && ` · 모두 ${number(more[group.key].length + 1)}곳`}
                       </span>
                     </div>
                     <ul>
                       {group.photos.map((photo) => {
                         const own = photo.own && photo.size ? clampCrop(photo.own, photo.size.width, photo.size.height) : null;
+                        const ownCut = own ? SIDES.filter((side) => own[side]).map((side) => `${SIDE_LABELS[side]} ${number(own[side])}`).join(" · ") : "";
                         return (
-                          <li key={photo.id} className={[photo.id === currentId && "on", !photo.checked && "off"].filter(Boolean).join(" ") || undefined}>
+                          <li
+                            key={photo.id}
+                            className={[photo.id === currentId && "on", (!photo.checked || photo.remove || photo.moved) && "off", photo.remove && "removing"].filter(Boolean).join(" ") || undefined}
+                          >
                             <input
                               type="checkbox"
                               aria-label={`${photo.name} 저장하기`}
-                              checked={photo.checked}
-                              disabled={!photo.size || status === "saving"}
+                              checked={photo.checked && !photo.remove && !photo.moved}
+                              disabled={!photo.size || photo.remove || photo.moved || status === "saving"}
                               onChange={(e) => setChecked(photo.id, e.target.checked)}
                             />
                             <button type="button" className="cr-row" onClick={() => photo.size && show(photo.id)} disabled={!photo.size}>
@@ -892,15 +1014,28 @@ export default function App() {
                               <span className="cr-row-text">
                                 <span className="cr-name">{photo.name}</span>
                                 {photo.error && <span className="cr-error">{photo.error}</span>}
-                                {own && (
+                                {own && (together || ownCut || photo.ownMore?.length > 0) && (
                                   <span className="cr-own">
-                                    이 사진만: {SIDES.filter((side) => own[side]).map((side) => `${SIDE_LABELS[side]} ${number(own[side])}`).join(" · ") || "자르지 않음"}
+                                    {together ? "이 사진만: " : ""}
+                                    {ownCut || "자르지 않음"}
                                     {photo.ownMore?.length > 0 && ` · 모두 ${number(photo.ownMore.length + 1)}곳`}
                                   </span>
                                 )}
+                                {photo.remove && !results[photo.id] && <span className="cr-warn">지우기로 함 · 저장할 때 {TRASH_FOLDER} 폴더로 옮깁니다</span>}
                                 {resultText(results[photo.id])}
                               </span>
                             </button>
+                            {source?.kind === "folder" && !photo.moved && (
+                              <button
+                                type="button"
+                                className="cr-remove"
+                                disabled={status === "saving"}
+                                title={photo.remove ? "지우기를 취소합니다" : `저장할 때 이 사진을 "${TRASH_FOLDER}" 폴더로 옮깁니다`}
+                                onClick={() => setRemove(photo.id, !photo.remove)}
+                              >
+                                {photo.remove ? "되살리기" : "지우기"}
+                              </button>
+                            )}
                             {results[photo.id]?.views?.map((name, k, list) => (
                               <button key={name} type="button" className="cr-view" title={`${name} 파일을 새 탭에서 엽니다`} onClick={() => view(results[photo.id].dir, name)}>
                                 {list.length > 1 ? `보기 ${k + 1}` : "보기"}
@@ -947,10 +1082,12 @@ export default function App() {
                 <span className="cr-muted">px</span>
               </div>
               <div className="cr-tools">
-                <label className="cr-check">
-                  <input type="checkbox" checked={Boolean(current.own)} onChange={toggleOwn} />
-                  이 사진만 따로 자르기
-                </label>
+                {together && (
+                  <label className="cr-check">
+                    <input type="checkbox" checked={Boolean(current.own)} onChange={toggleOwn} />
+                    이 사진만 따로 자르기
+                  </label>
+                )}
                 <button type="button" className="secondary" onClick={trimEdges}>
                   여백 자르기
                 </button>
@@ -984,7 +1121,7 @@ export default function App() {
                 </p>
               )}
               <p className="cr-hint">
-                {current.own
+                {isOwn(current)
                   ? "이 사진에만 적용됩니다."
                   : `같은 크기 사진 ${number(groupCount)}장에 함께 적용됩니다.${origins[keyOf(current)] && ORIGIN_TEXT[origins[keyOf(current)]] ? ` ${ORIGIN_TEXT[origins[keyOf(current)]]}` : ""}`}
               </p>
@@ -1029,7 +1166,7 @@ export default function App() {
           <fieldset className="cr-options" disabled={status === "saving"}>
             <legend>저장할 곳</legend>
             <label>
-              <input type="radio" name="saveMode" checked={settings.saveMode === "folder"} onChange={() => changeSettings({ saveMode: "folder" })} />새 폴더에 같은
+              <input type="radio" name="saveMode" checked={saveMode === "folder"} onChange={() => changeSettings({ saveMode: "folder" })} />새 폴더에 같은
               이름으로
               <input
                 type="text"
@@ -1050,6 +1187,16 @@ export default function App() {
                 onChange={(e) => changeSettings({ suffix: e.target.value })}
               />
             </label>
+            <label title={source?.kind === "folder" ? "원본은 그 폴더 안의 원본 폴더로 옮겨 둡니다" : "폴더를 골랐을 때만 고를 수 있습니다"}>
+              <input
+                type="radio"
+                name="saveMode"
+                checked={saveMode === "replace"}
+                disabled={source?.kind !== "folder"}
+                onChange={() => changeSettings({ saveMode: "replace" })}
+              />
+              원본 자리에 같은 이름으로
+            </label>
           </fieldset>
           <fieldset className="cr-options" disabled={status === "saving"}>
             <legend>저장 형식</legend>
@@ -1061,7 +1208,17 @@ export default function App() {
               <input type="radio" name="format" checked={settings.format === "png"} onChange={() => changeSettings({ format: "png" })} />
               PNG로
             </label>
+            <label title="PNG·WebP 등도 JPG로 저장합니다. 투명한 곳은 흰색이 되고 용량은 줄어듭니다">
+              <input type="radio" name="format" checked={settings.format === "jpg"} onChange={() => changeSettings({ format: "jpg" })} />
+              JPG로
+            </label>
           </fieldset>
+          {settings.format === "jpg" && (
+            <p className="cr-hint">
+              자른 사진을 모두 JPG로 저장합니다(품질은 아래에서 고릅니다). 투명한 곳은 흰색이 됩니다. JPG 한 장에 담지 못할 만큼 큰 사진은 PNG로 저장하고 그 줄에
+              알립니다.{settings.saveMode === "folder" && " 자르지 않는 사진은 형식을 바꾸지 않고 그대로 복사합니다."}
+            </p>
+          )}
           {settings.format === "png" && (
             <p className="cr-hint">
               자른 사진을 모두 PNG로 저장합니다. JPG·WebP도 다시 압축하지 않아 자른 화소가 그대로 남고, 용량은 커집니다(사진은 JPG의 몇 배).
@@ -1086,8 +1243,8 @@ export default function App() {
                 멈추기
               </button>
             ) : (
-              <button type="button" onClick={save} disabled={!chosen.length || (settings.saveMode === "beside" && !cropCount)}>
-                {status === "done" ? "다시 저장하기" : `${number(chosen.length)}장 저장하기`}
+              <button type="button" onClick={save} disabled={!removeCount && (!chosen.length || (saveMode !== "folder" && !cropCount))}>
+                {status === "done" ? "다시 저장하기" : chosen.length ? `${number(chosen.length)}장 저장하기` : "저장하기"}
               </button>
             )}
             <span className="cr-muted">{summary}</span>
@@ -1110,8 +1267,8 @@ export default function App() {
           <li>사진 하나만 다르게 자르려면 "이 사진만 따로 자르기"를 켜고 고칩니다.</li>
           <li>
             사진 두 장이 붙은 그림이나 사진 모음처럼 한 사진에서 여러 곳을 자르려면 "한 곳 더"를 누릅니다. 곳마다 눌러 맞추거나 줄을
-            끌어 정하면, 저장할 때 이름_1, 이름_2 …로 따로 저장합니다. 같은 크기 사진에는 같은 곳들이 함께 적용되고, 다음에 열 때
-            기억하는 것은 첫 곳뿐입니다.
+            끌어 정하면, 저장할 때 이름_1, 이름_2 …로 따로 저장합니다. 함께 자르기를 켰으면 같은 크기 사진에 같은 곳들이 함께
+            적용되고, 다음에 열 때 기억하는 것은 첫 곳뿐입니다.
           </li>
           <li>
             폴더를 한 번 고르면 다음에 열 때 "○○ 다시 열기" 단추가 나옵니다(브라우저가 허용할지 한 번 물을 수 있습니다). 끌어다 놓은
@@ -1123,9 +1280,26 @@ export default function App() {
             정보도 옮깁니다) 용량은 커집니다. 자르지 않는 사진은 형식을 바꾸지 않습니다. 형식만 바꾸려면{" "}
             <a href={`${import.meta.env.BASE_URL}convert/`}>사진 형식 바꾸기</a>를 쓰세요.
           </li>
+          <li>
+            저장 형식을 "JPG로" 하면 PNG·WebP 등을 잘라도 JPG로 저장합니다. 투명한 곳은 흰색이 되고 용량은 줄어듭니다. 한 변이
+            65,500px을 넘는 등 JPG 한 장에 담지 못하는 사진은 PNG로 저장합니다.
+          </li>
           <li>JPG와 WebP는 다시 압축하므로 아주 조금 달라집니다(품질을 고를 수 있습니다). WebP의 투명한 곳은 그대로 남습니다. GIF·BMP·AVIF는 브라우저가 그 형식으로 만들지 못해 PNG로 저장합니다(자른 뒤에도 한 변이 16,383px을 넘는 WebP도). 사진의 회전 정보는 반영해 보이는 대로 자르고, 찍은 날짜 같은 사진 정보(EXIF)는 옮기지 않습니다.</li>
           <li>"새 폴더에 같은 이름으로"는 자를 곳이 없는 사진도 그대로 복사해 그 폴더만으로 한 벌이 되게 합니다(그 폴더를 사진 세로로 붙이기에 넣기 좋습니다). 그 폴더에 같은 이름이 있으면 덮어씁니다.</li>
           <li>"원본 옆에"는 원본이나 다른 파일을 덮어쓰지 않습니다. 같은 이름이 있으면 번호를 붙입니다.</li>
+          <li>
+            "원본 자리에 같은 이름으로"는 자른 사진을 원본과 같은 이름으로 그 자리에 저장하고, 원본은 그 폴더 안의 "{KEEP_FOLDER}" 폴더로
+            옮겨 둡니다. 자르지 않은 사진은 그대로 둡니다. 폴더를 골랐을 때만 고를 수 있습니다.
+          </li>
+          <li>
+            폴더를 골랐으면 사진마다 "지우기"를 눌러 둘 수 있습니다. 저장하기를 누를 때 그 사진을 폴더 안의 "{TRASH_FOLDER}" 폴더로
+            옮깁니다. 브라우저에서 지우면 휴지통을 거치지 않고 바로 사라져서, 지우는 대신 옮깁니다. 필요 없으면 그 폴더째 탐색기에서
+            지우세요(그때는 휴지통으로 갑니다).
+          </li>
+          <li>
+            처음에는 사진마다 따로 자릅니다. "같은 크기 사진은 함께 자르기"를 켜면 같은 크기의 사진에 같은 자를 곳이 함께 적용되고,
+            지난번에 그 크기에 쓴 값으로 맞춰 둡니다.
+          </li>
           <li>
             자른 사진을 세로로 이어 붙이려면 <a href={`${import.meta.env.BASE_URL}stitch/`}>사진 세로로 붙이기</a>를 쓰세요.
           </li>
