@@ -41,3 +41,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ac-notes h2 { margin: 24px 0 8px; color: var(--text); font-size: 1rem; }
 .ac-notes ul { margin: 0; padding-left: 1.2em; }
 .ac-notes li { margin-bottom: 4px; }
+
+/* 파일을 끌어 화면 위에 올려 두었을 때 */
+.ac.dragging { outline: 3px dashed var(--accent); outline-offset: -8px; border-radius: 16px; }

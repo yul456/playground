@@ -13,6 +13,7 @@ import {
   FORMATS,
   groupFileList,
   groupKey,
+  isImageName,
   NAMINGS,
   OLD_SUFFIX,
   outputNames,
@@ -24,7 +25,11 @@ import { addPhotos, sortByName } from "./photos.js";
 import PickedSection from "./PickedSection.jsx";
 import { describe, MADE } from "./progress.js";
 import ResultText from "./ResultText.jsx";
-import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder } from "../shared/folderAccess.js";
+import { WRITE_BLOCKED_NOTE, askToWrite, canPickFolder, canWriteNow, pickFolder as chooseFolder, reopenFolder } from "../shared/folderAccess.js";
+import { forgetFolder, recallFolder, rememberFolder } from "../shared/lastFolder.js";
+import { fileIn, viewFile } from "../shared/viewFile.js";
+import { dropTarget } from "../shared/dropItems.js";
+import { useFileDrop } from "../shared/useFileDrop.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.stitch.v1";
@@ -100,7 +105,7 @@ export default function App() {
   const { suffix, naming, format, quality, split, splitMode, sameWidth, used, old } = settings;
   // 고른 폴더: { name, groups: 하위 폴더 묶음 [{ path, files }], rootFiles: 고른 폴더 바로 안의 사진,
   //   existing: 고른 폴더 바로 안 파일 이름(소문자), marked: 그 가운데 이 화면이 만든 표시가 있는 그림(소문자),
-  //   saveDir: 쓸 수 있으면 그 폴더 }
+  //   saveDir: 쓸 수 있으면 그 폴더, askDir: 끌어다 놓은 폴더(읽을 수만 있어, 만들기를 누를 때 저장해도 되는지 브라우저가 묻는다) }
   const [source, setSource] = useState(null);
   // 체크를 끈 묶음(groupKey). 폴더를 새로 고르면 모두 다시 켠다
   const [unchecked, setUnchecked] = useState(() => new Set());
@@ -115,6 +120,8 @@ export default function App() {
   // 직접 고른 사진(photos.js). 폴더 대신 사진을 골랐을 때만 있다. 붙이는 순서대로 둔다
   const [picked, setPicked] = useState(null);
   const [pickedRunning, setPickedRunning] = useState(false);
+  // 지난번에 고른 폴더 (shared/lastFolder.js). 있으면 "다시 열기" 단추를 보인다
+  const [lastDir, setLastDir] = useState(null);
   const inputRef = useRef(null);
   const photoInputRef = useRef(null);
   // 사진 고르기 창을 "사진 더하기"로 열었는지 (파일 입력으로 받을 때 쓴다)
@@ -124,6 +131,8 @@ export default function App() {
   const stopRef = useRef(false);
   // 고른 폴더에 쓰는 중인 스트림. 멈추기를 누르면 그만 쓰게 한다
   const savingRef = useRef(null);
+  // 이번에 결과를 저장할 폴더 (끌어다 놓은 폴더는 만들기를 누를 때 물어서 정한다. 없으면 다운로드로 받는다)
+  const saveDirRef = useRef(null);
   const running = status === "running";
   // 만드는 중에는 설정과 고르기를 잠근다
   const working = running || pickedRunning;
@@ -136,6 +145,16 @@ export default function App() {
       // 저장 실패는 무시한다. 화면에서는 계속 쓸 수 있다
     }
   }, [settings]);
+
+  useEffect(() => {
+    recallFolder("stitch").then(setLastDir);
+  }, []);
+
+  // 고른(끌어다 놓은) 폴더를 다음에 다시 열 수 있게 기억한다
+  function remember(dir) {
+    rememberFolder("stitch", dir);
+    setLastDir(dir);
+  }
 
   // 만드는 동안 탭을 닫거나 새로 고치려 하면 브라우저가 한 번 묻게 한다
   useEffect(() => {
@@ -153,11 +172,11 @@ export default function App() {
     for (const photo of photos) URL.revokeObjectURL(photo.url);
   };
 
-  function open(scan, saveDir) {
+  function open(scan, saveDir, askDir = null) {
     // 사진을 골라 붙이던 것은 닫는다
     if (picked) forget(picked);
     setPicked(null);
-    setSource({ ...scan, saveDir });
+    setSource({ ...scan, saveDir, askDir });
     setUnchecked(new Set());
     setResults([]);
     setProgress(null);
@@ -187,6 +206,31 @@ export default function App() {
       const scan = await scanDirectory(dir);
       const { writable } = chosen;
       open(scan, writable ? dir : null);
+      remember(dir);
+    } catch (err) {
+      setSource(null);
+      setStatus("idle");
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
+  }
+
+  // 지난번에 고른 폴더를 다시 연다. 브라우저가 그 폴더를 써도 되는지 한 번 물을 수 있다
+  async function reopenLast() {
+    setNotice("");
+    const opened = await reopenFolder(lastDir, { blocked: writeBlocked });
+    if (opened.denied) {
+      setNotice(`"${lastDir.name}" 폴더를 여는 것을 허용하지 않아 열지 못했습니다.`);
+      return;
+    }
+    if (opened.gone) {
+      setNotice(`"${lastDir.name}" 폴더를 찾지 못했습니다. 옮겼거나 이름을 바꿨으면 "폴더 고르기"로 다시 골라 주세요.`);
+      forgetFolder("stitch");
+      setLastDir(null);
+      return;
+    }
+    setStatus("scanning");
+    try {
+      open(await scanDirectory(opened.dir), opened.writable ? opened.dir : null);
     } catch (err) {
       setSource(null);
       setStatus("idle");
@@ -267,6 +311,44 @@ export default function App() {
     if (files.length) takePhotos(files.map((file) => ({ file })), addingRef.current);
   }
 
+  // 화면에 끌어다 놓은 폴더 하나나 사진들을 연다 (2026-12-01). 폴더는 "폴더 고르기"와 같고, 사진은 "사진 고르기"와 같다
+  // (사진을 골라 둔 목록이 있으면 "사진 더하기"처럼 그 뒤에 더한다).
+  // 끌어다 놓은 폴더는 읽을 수만 있어서, 저장해도 되는지는 만들기를 누를 때 묻는다
+  async function onDropped(dataTransfer) {
+    setNotice("");
+    const dropped = await dropTarget(dataTransfer);
+    if (!dropped) return;
+    if (dropped.notice) {
+      setNotice(dropped.notice);
+      return;
+    }
+    if (dropped.files) {
+      const photos = dropped.files.filter((entry) => isImageName(entry.name));
+      if (!photos.length) {
+        setNotice("놓은 파일 가운데 붙일 사진이 없습니다.");
+        return;
+      }
+      try {
+        takePhotos(await Promise.all(photos.map(async ({ handle, file }) => ({ handle, file: file ?? (await handle.getFile()) }))), Boolean(picked));
+      } catch (err) {
+        setNotice(`사진을 읽지 못했습니다. ${err.message}`);
+      }
+      return;
+    }
+    setStatus("scanning");
+    try {
+      const scan = await scanDirectory(dropped.dir);
+      const writable = !writeBlocked && (await canWriteNow(dropped.dir));
+      open(scan, writable ? dropped.dir : null, writable || writeBlocked ? null : dropped.dir);
+      remember(dropped.dir);
+    } catch (err) {
+      setSource(null);
+      setStatus("idle");
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
+  }
+  const dragging = useFileDrop(onDropped, busy);
+
   function removePhoto(id) {
     forget(picked.filter((photo) => photo.id === id));
     const rest = picked.filter((photo) => photo.id !== id);
@@ -288,7 +370,7 @@ export default function App() {
     const { parts, ...rest } = made;
     const names = finalNames(planned, made.format, parts.length, blocked);
     const result = { ...rest, name: partRange(names), names, parts: parts.length };
-    const dir = source.saveDir;
+    const dir = saveDirRef.current;
     if (!dir) {
       parts.forEach((part, k) => download(part.blob, names[k]));
       return { ...result, savedTo: "download" };
@@ -316,12 +398,20 @@ export default function App() {
   }
 
   async function start() {
+    // 끌어다 놓은 폴더: 이 폴더에 저장해도 되는지 브라우저가 묻는다. 버튼을 누른 바로 그때만 물을 수 있어서 맨 먼저 한다.
+    // 허락하지 않으면 다운로드로 받는다
+    let saveDir = source.saveDir;
+    if (!saveDir && source.askDir && (await askToWrite(source.askDir))) {
+      saveDir = source.askDir;
+      setSource((s) => ({ ...s, saveDir }));
+    }
+    saveDirRef.current = saveDir;
     const cleaned = cleanSuffix(suffix);
     const { groups, names, isOurs } = planGroups(source, cleaned, used, naming, format, [OLD_SUFFIX, ...old]);
     const chosen = [...groups.keys()].filter((i) => !unchecked.has(groupKey(groups[i])));
     // 이번에 저장한 이름(소문자). 뒤의 묶음이 같은 이름을 쓰지 않게 한다
     const savedNow = new Set();
-    const toFolder = Boolean(source.saveDir);
+    const toFolder = Boolean(saveDir);
     // 이 붙일 말로 만든 결과를 다음에 고른 폴더에서 알아보도록 기억해 둔다
     setSettings((s) => ({ ...s, used: [cleaned, ...s.used.filter((u) => u !== cleaned)].slice(0, MAX_USED) }));
     stopRef.current = false;
@@ -360,6 +450,11 @@ export default function App() {
     }
     setProgress(null);
     setStatus("done");
+  }
+
+  // 저장한 그림을 새 탭에서 연다
+  async function view(name) {
+    if (!(await viewFile(fileIn(saveDirRef.current, name)))) setNotice(`"${name}" 파일을 열지 못했습니다. 파일을 옮겼거나 브라우저가 새 탭을 막았습니다.`);
   }
 
   function stop() {
@@ -410,7 +505,9 @@ export default function App() {
   }
 
   let saveNote;
-  if (source) {
+  if (source && !source.saveDir && source.askDir) {
+    saveNote = `만들기를 누르면 이 폴더(${source.name})에 저장해도 되는지 브라우저가 묻습니다. 허용하면 이 폴더에 바로 저장하고, 허용하지 않으면 다운로드 폴더로 받습니다.`;
+  } else if (source) {
     saveNote = source.saveDir
       ? `고른 폴더(${source.name})에 바로 저장합니다.`
       : "다운로드 폴더로 받습니다. 브라우저가 여러 파일 다운로드를 물으면 허용을 눌러 주세요.";
@@ -431,13 +528,14 @@ export default function App() {
   } else if (groups.length) footerText = `${checkedCount}개 폴더를 붙입니다.`;
 
   return (
-    <main className="container">
+    <main className={`container st-page${dragging ? " dragging" : ""}`}>
       <a className="back-link" href={HUB_URL}>← Playground</a>
       <header>
         <h1>사진 세로로 붙이기</h1>
         <p className="subtitle">
           폴더를 고르면 그 폴더와 안의 폴더마다 사진을 파일 이름순으로 세로로 이어 붙여 한 장씩 만듭니다. 사진을 직접
-          골라 한 장으로 붙일 수도 있습니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
+          골라 한 장으로 붙일 수도 있고, 폴더나 사진을 이 화면에 끌어다 놓아도 됩니다. 사진은 이 PC 밖으로 나가지 않고
+          브라우저 안에서만 처리합니다.
         </p>
       </header>
 
@@ -540,6 +638,11 @@ export default function App() {
           <button type="button" className="secondary" onClick={() => pickPhotos(false)} disabled={busy}>
             {picked ? "다른 사진 고르기" : "사진 고르기"}
           </button>
+          {lastDir && !source && !picked && (
+            <button type="button" className="secondary" onClick={reopenLast} disabled={busy} title="지난번에 고른 폴더를 다시 엽니다">
+              "{lastDir.name}" 다시 열기
+            </button>
+          )}
           <input ref={inputRef} type="file" webkitdirectory="" multiple hidden onChange={onFiles} />
           <input ref={photoInputRef} type="file" accept="image/*" multiple hidden onChange={onPhotoFiles} />
         </div>
@@ -623,7 +726,8 @@ export default function App() {
                         ) : (
                           <ResultText
                             result={result}
-                            overwrite={checked && Boolean(source.saveDir) && source.existing.has(names[i].toLowerCase())}
+                            overwrite={checked && Boolean(source.saveDir ?? source.askDir) && source.existing.has(names[i].toLowerCase())}
+                            onView={view}
                           />
                         )}
                       </div>
@@ -696,6 +800,14 @@ export default function App() {
           <li>
             사진 고르기는 고른 사진을 한 장으로 붙입니다. 처음에는 파일 이름순으로 놓고, 끌어서 옮기거나 ↑ ↓로 순서를
             바꿉니다. 브라우저가 고른 사진의 폴더에 쓸 권한은 주지 않아서, 만들 때 저장할 자리를 한 번 묻습니다.
+          </li>
+          <li>
+            폴더를 한 번 고르면 다음에 열 때 "○○ 다시 열기" 단추가 나옵니다. 누르면 그 폴더를 바로 다시 엽니다(브라우저가
+            허용할지 한 번 물을 수 있습니다). 저장한 그림은 결과 줄의 "보기"로 새 탭에서 확인합니다.
+          </li>
+          <li>
+            폴더 하나나 사진들을 이 화면에 끌어다 놓아도 됩니다. 끌어다 놓은 폴더는 만들기를 누를 때 그 폴더에 저장해도
+            되는지 브라우저가 한 번 묻습니다. 끌어다 놓은 사진은 사진 고르기와 같고, 고른 사진이 있으면 그 뒤에 더합니다.
           </li>
           <li>
             만든 그림에는 이 화면이 만들었다는 보이지 않는 표시를 넣습니다. 고른 폴더에 같은 이름의 파일이 있을 때, 표시가

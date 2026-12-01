@@ -5,7 +5,18 @@ import { fileSize, number } from "../shared/format.js";
 import { explainSaveError, fileExists, SAVE_TRIES, saveToFolder } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
 import { BITRATE_HINTS, planFolders, SOURCE_EXTENSIONS, TARGETS, targetOf, VIDEO_EXTENSIONS } from "./formats.js";
-import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder, pickSaveFolder } from "../shared/folderAccess.js";
+import {
+  WRITE_BLOCKED_NOTE,
+  askToWrite,
+  canPickFolder,
+  canWriteNow,
+  pickFolder as chooseFolder,
+  pickSaveFolder,
+  reopenFolder,
+} from "../shared/folderAccess.js";
+import { forgetFolder, recallFolder, rememberFolder } from "../shared/lastFolder.js";
+import { dropRepeatedNames, dropTarget } from "../shared/dropItems.js";
+import { useFileDrop } from "../shared/useFileDrop.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.audioConvert.v1";
@@ -65,7 +76,8 @@ export default function App() {
   const target = targetOf(settings.target);
   const bitrate = settings.bitrates[target.key];
   // 고른 폴더: { name, folders: [{ path, dir, files }] (shared/folderScan.js scanDirectory), canSave: 원본 옆에 저장할 수 있는지 }.
-  // 파일을 직접 골랐으면 picked가 붙고 폴더가 하나뿐이다 (pickedScan). 저장할 폴더는 바꿀 때 묻는다
+  // 끌어다 놓은 폴더는 읽을 수만 있어 canSave가 "ask"다: 바꾸기를 누를 때 그 폴더(root)에 저장해도 되는지 브라우저가 묻는다.
+  // 파일을 직접 골랐으면(끌어다 놓은 파일도) picked가 붙고 폴더가 하나뿐이다 (pickedScan). 저장할 폴더는 바꿀 때 묻는다
   const [source, setSource] = useState(null);
   // 영상 파일도 목록에 올릴지. 파일을 직접 골랐으면 설정과 상관없이 올린다 (고른 것이니)
   const withVideo = settings.video || Boolean(source?.picked);
@@ -79,10 +91,14 @@ export default function App() {
   const [notice, setNotice] = useState("");
   // 브라우저가 폴더에 쓰기를 막아 두었으면(회사 PC 정책 등) 읽기만 하고 결과는 다운로드로 받는다
   const [writeBlocked, setWriteBlocked] = useState(false);
+  // 지난번에 고른 폴더 (shared/lastFolder.js). 있으면 "다시 열기" 단추를 보인다
+  const [lastDir, setLastDir] = useState(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   // 파일을 직접 골랐을 때, 바꾸기를 누르고 고른 저장 폴더
   const pickedDirRef = useRef(null);
+  // 이번에 원본 옆에 저장할 수 있는지 (끌어다 놓은 폴더는 바꾸기를 누를 때 물어서 정한다)
+  const canSaveRef = useRef(false);
   const allRef = useRef(null);
   const stopRef = useRef(false);
   // 지금 하는 변환(멈추기를 누르면 cancel)과 폴더에 쓰는 중인 스트림(멈추기를 누르면 abort)
@@ -109,6 +125,16 @@ export default function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [running]);
+
+  useEffect(() => {
+    recallFolder("audio-convert").then(setLastDir);
+  }, []);
+
+  // 고른(끌어다 놓은) 폴더를 다음에 다시 열 수 있게 기억한다
+  function remember(dir) {
+    rememberFolder("audio-convert", dir);
+    setLastDir(dir);
+  }
 
   function open(scan, canSave) {
     setSource({ ...scan, canSave });
@@ -141,6 +167,31 @@ export default function App() {
       const scan = await scanDirectory(dir);
       const { writable } = chosen;
       open(scan, writable);
+      remember(dir);
+    } catch (err) {
+      setSource(null);
+      setStatus("idle");
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
+  }
+
+  // 지난번에 고른 폴더를 다시 연다. 브라우저가 그 폴더를 써도 되는지 한 번 물을 수 있다
+  async function reopenLast() {
+    setNotice("");
+    const opened = await reopenFolder(lastDir, { blocked: writeBlocked });
+    if (opened.denied) {
+      setNotice(`"${lastDir.name}" 폴더를 여는 것을 허용하지 않아 열지 못했습니다.`);
+      return;
+    }
+    if (opened.gone) {
+      setNotice(`"${lastDir.name}" 폴더를 찾지 못했습니다. 옮겼거나 이름을 바꿨으면 "폴더 고르기"로 다시 골라 주세요.`);
+      forgetFolder("audio-convert");
+      setLastDir(null);
+      return;
+    }
+    setStatus("scanning");
+    try {
+      open(await scanDirectory(opened.dir), opened.writable);
     } catch (err) {
       setSource(null);
       setStatus("idle");
@@ -183,12 +234,43 @@ export default function App() {
     if (files.length) open(pickedScan(files.map((file) => ({ name: file.name, file }))), false);
   }
 
+  // 화면에 끌어다 놓은 폴더 하나(그 안의 폴더까지)나 파일들을 연다. 폴더는 "폴더 고르기", 파일은 "파일 고르기"와 같다.
+  // 끌어다 놓은 폴더는 읽을 수만 있어서, 저장해도 되는지는 바꾸기를 누를 때 묻는다
+  async function onDropped(dataTransfer) {
+    setNotice("");
+    const dropped = await dropTarget(dataTransfer);
+    if (!dropped) return;
+    if (dropped.notice) {
+      setNotice(dropped.notice);
+      return;
+    }
+    if (dropped.files) {
+      // 서로 다른 폴더의 같은 이름 파일을 한꺼번에 놓았으면 처음 것만 받는다
+      const { files, repeated } = dropRepeatedNames(dropped.files);
+      if (repeated) setNotice(`이름이 같은 파일 ${number(repeated)}개는 뺐습니다. 결과를 한 폴더에 같은 이름으로 저장해서 하나만 바꿀 수 있습니다.`);
+      open({ ...pickedScan(files), name: "끌어다 놓은 파일" }, false);
+      return;
+    }
+    setStatus("scanning");
+    try {
+      const scan = await scanDirectory(dropped.dir);
+      const writable = !writeBlocked && (await canWriteNow(dropped.dir));
+      open({ ...scan, root: dropped.dir }, writable || (writeBlocked ? false : "ask"));
+      remember(dropped.dir);
+    } catch (err) {
+      setSource(null);
+      setStatus("idle");
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
+  }
+  const dragging = useFileDrop(onDropped, busy);
+
   // 파일 하나를 바꿔 원본과 같은 폴더에 저장한다. 그 폴더에 쓸 수 없으면(또는 끝내 저장하지 못하면) 다운로드로 받는다.
   // 파일을 직접 골랐으면 바꾸기를 누를 때 고른 폴더에 저장한다
   async function convertOne(folder, item, report) {
     let dir = null;
     if (source.picked) dir = pickedDirRef.current;
-    else if (source.canSave) dir = folder.dir;
+    else if (canSaveRef.current) dir = folder.dir;
     // 폴더를 읽은 뒤에 같은 이름의 파일이 생겼을 수도 있다. 덮어쓰지 않도록 바꾸기 전에 한 번 더 본다
     if (dir && (await fileExists(dir, item.out))) return { type: "skipped" };
     const file = item.source.file ?? (await item.source.handle.getFile());
@@ -224,13 +306,19 @@ export default function App() {
     // 파일을 직접 골랐으면 그 폴더에 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 첫 파일이 있는 폴더에서 열린다.
     // 이 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
     let pickedDir = null;
+    let canSave = source.canSave === true;
     if (source.picked) {
       const where = await pickSaveFolder({ id: "audio-convert-save", startIn: source.folders[0].files[0]?.handle ?? "music", blocked: writeBlocked });
       if (where.cancelled) return; // 고르지 않고 닫음
       if (where.blocked) setWriteBlocked(true); // 쓰기가 막힌 것을 이번에 알았다. 이번 것도 다음 것도 다운로드로 받는다
       pickedDir = where.dir ?? null;
+    } else if (source.canSave === "ask") {
+      // 끌어다 놓은 폴더: 이 폴더에 저장해도 되는지 브라우저가 묻는다. 허락하지 않으면 다운로드로 받는다
+      canSave = await askToWrite(source.root);
+      if (canSave) setSource((s) => ({ ...s, canSave: true }));
     }
     pickedDirRef.current = pickedDir;
+    canSaveRef.current = canSave;
     const jobs = planFolders(source, target, withVideo)
       .folders.flatMap((folder) => folder.items.map((item) => ({ folder, item, key: itemKey(folder, item) })))
       .filter((job) => !off.has(job.key));
@@ -327,6 +415,8 @@ export default function App() {
   let saveNote;
   if (source?.picked && canPickFolder() && !writeBlocked) {
     saveNote = `바꿀 때 저장할 폴더를 묻습니다. 창은 첫 파일이 있는 폴더에서 열리고, 그 폴더를 그대로 고르면 원본 옆에 저장됩니다. 묻지 않고 원래 자리에 저장하려면 "폴더 고르기"로 폴더를 고른 뒤 바꿀 파일만 체크하세요.`;
+  } else if (source?.canSave === "ask") {
+    saveNote = "바꾸기를 누르면 이 폴더에 저장해도 되는지 브라우저가 묻습니다. 허용하면 바꾼 파일을 원본과 같은 폴더에 저장하고, 허용하지 않으면 다운로드 폴더로 받습니다. 원본은 그대로 둡니다.";
   } else if (source) {
     saveNote = source.canSave
       ? "바꾼 파일은 원본과 같은 폴더에 저장합니다. 원본은 그대로 둡니다."
@@ -362,13 +452,14 @@ export default function App() {
   }
 
   return (
-    <main className="container">
+    <main className={`container au-page${dragging ? " dragging" : ""}`}>
       <a className="back-link" href={HUB_URL}>← Playground</a>
       <header>
         <h1>오디오 형식 바꾸기</h1>
         <p className="subtitle">
-          폴더나 파일을 고르면 그 안의 오디오 파일을 MP3·M4A·FLAC·WAV 가운데 고른 형식으로 바꿔 원본과 같은 자리에
-          저장합니다. 영상 파일에서는 소리만 뽑습니다. 앨범 아트 같은 태그도 옮깁니다. 파일은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
+          폴더나 파일을 고르면(이 화면에 끌어다 놓아도 됩니다) 그 안의 오디오 파일을 MP3·M4A·FLAC·WAV 가운데 고른 형식으로
+          바꿔 원본과 같은 자리에 저장합니다. 영상 파일에서는 소리만 뽑습니다. 앨범 아트 같은 태그도 옮깁니다. 파일은 이 PC
+          밖으로 나가지 않고 브라우저 안에서만 처리합니다.
         </p>
       </header>
 
@@ -420,6 +511,11 @@ export default function App() {
           <button type="button" className="secondary" onClick={pickFiles} disabled={busy}>
             {source?.picked ? "다른 파일 고르기" : "파일 고르기"}
           </button>
+          {lastDir && !source && (
+            <button type="button" className="secondary" onClick={reopenLast} disabled={busy} title="지난번에 고른 폴더를 다시 엽니다">
+              "{lastDir.name}" 다시 열기
+            </button>
+          )}
           <input ref={inputRef} type="file" webkitdirectory="" multiple hidden onChange={onFiles} />
           <input ref={fileInputRef} type="file" accept={`audio/*,${[...ACCEPT, ...VIDEO_ACCEPT].join(",")}`} multiple hidden onChange={onPickedFiles} />
         </div>
@@ -575,6 +671,14 @@ export default function App() {
           <li>
             원본 옆에 저장하지 못하면 잠깐 뒤 다시 해 보고, 그래도 안 되면 다운로드 폴더로 받습니다. 백신이나 클라우드
             백업 같은 다른 프로그램이 그 파일을 잡고 있을 때 생깁니다.
+          </li>
+          <li>
+            폴더를 한 번 고르면 다음에 열 때 "○○ 다시 열기" 단추가 나옵니다. 누르면 그 폴더를 바로 다시 엽니다(브라우저가
+            허용할지 한 번 물을 수 있습니다).
+          </li>
+          <li>
+            폴더 하나나 파일들을 이 화면에 끌어다 놓아도 됩니다. 끌어다 놓은 폴더는 바꾸기를 누를 때 그 폴더에 저장해도
+            되는지 브라우저가 한 번 묻고, 끌어다 놓은 파일은 파일 고르기와 같습니다(저장할 폴더를 묻습니다).
           </li>
           <li>바탕화면·문서·다운로드 폴더 자체는 크롬·엣지가 고르지 못하게 막습니다. 그 안의 폴더를 고르세요.</li>
           <li>

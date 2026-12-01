@@ -9,6 +9,8 @@ export const IMAGE_NAME = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 
 // 저장하는 곳: folder(원본이 있는 폴더 안의 새 폴더에 같은 이름으로, 기본) · beside(원본 옆에 이름 뒤에 붙일 말을 붙여)
 export const SAVE_MODES = ["folder", "beside"];
+// 저장 형식 (2026-12-01 사용자 요청): same(원본 형식 그대로, 기본) · png(자른 사진을 모두 PNG로. 다시 압축하지 않아 자른 화소가 그대로 남는다)
+export const FORMATS = ["same", "png"];
 export const DEFAULT_FOLDER = "자른 사진";
 export const DEFAULT_SUFFIX = "_자름";
 // 크기마다 기억해 두는 자를 곳의 수 (오래된 것부터 버린다)
@@ -49,9 +51,9 @@ export function cleanName(text) {
     .replace(/[. ]+$/, "");
 }
 
-// 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질 }
+// 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질, format: 저장 형식(FORMATS) }
 export function readSettings(saved) {
-  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY };
+  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, format: FORMATS[0] };
   if (!saved || typeof saved !== "object") return settings;
   if (saved.sizes && typeof saved.sizes === "object") {
     const entries = Object.entries(saved.sizes).filter(([key, crop]) => /^\d+x\d+$/.test(key) && crop && typeof crop === "object");
@@ -65,6 +67,7 @@ export function readSettings(saved) {
   if (typeof saved.folderName === "string") settings.folderName = saved.folderName.slice(0, 100);
   if (typeof saved.suffix === "string") settings.suffix = saved.suffix.slice(0, 100);
   if (JPG_QUALITIES.includes(saved.quality)) settings.quality = saved.quality;
+  if (FORMATS.includes(saved.format)) settings.format = saved.format;
   return settings;
 }
 
@@ -81,12 +84,21 @@ export function rememberSize(sizes, key, crop) {
 const extOf = (name) => /\.[^.]+$/.exec(name)?.[0] ?? "";
 const baseOf = (name) => name.slice(0, name.length - extOf(name).length);
 
-// 만들 형식. PNG·JPG는 같은 형식으로(원본 화소를 색 변환 없이 풀고 색 정보를 옮긴다: raw),
-// 나머지(WebP·GIF·BMP·AVIF)는 PNG로 만든다(색은 sRGB로 바꿔 푼다). 확장자는 원본의 것을 그대로 쓴다(.jpeg, .PNG 등)
-export function outputType(name, type = "") {
+// WebP에 담을 수 있는 가장 긴 변. 크롬은 이보다 긴 캔버스를 WebP로 만들면 오류 없이 잘라 버린다
+export const WEBP_MAX_SIDE = 16383;
+
+// 만들 형식. 크롬이 만들 수 있는 형식(PNG·JPG·WebP)은 같은 형식으로, 나머지(GIF·BMP·AVIF)는 PNG로 만든다.
+// PNG·JPG는 원본 화소를 색 변환 없이 풀고 색 정보를 옮긴다(raw). 나머지는 색을 sRGB로 바꿔 푼다.
+// 확장자는 원본의 것을 그대로 쓴다(.jpeg, .PNG 등). size: 자르고 남는 크기. WebP 한 장에 담기에 너무 크면 PNG로 만든다.
+// webp: 이 브라우저가 WebP를 만들 수 있는지. 사파리처럼 만들지 못하는 브라우저(달라고 하면 PNG를 준다)에서는 WebP도 전처럼 PNG로 만든다.
+// format: 사용자가 고른 저장 형식(FORMATS). png면 무엇이든 PNG로 만든다. JPG도 색 변환 없이 풀어(raw) 자른 화소와 색 정보가 그대로 남는다
+export function outputType(name, type = "", size = null, { webp = true, format = "same" } = {}) {
   const ext = extOf(name);
-  if (type === "image/jpeg" || /^\.jpe?g$/i.test(ext)) return { mime: "image/jpeg", ext: ext || ".jpg", raw: true };
+  if (type === "image/jpeg" || /^\.jpe?g$/i.test(ext)) return format === "png" ? { mime: "image/png", ext: ".png", raw: true } : { mime: "image/jpeg", ext: ext || ".jpg", raw: true };
   if (type === "image/png" || /^\.png$/i.test(ext)) return { mime: "image/png", ext: ext || ".png", raw: true };
+  if (format === "png") return { mime: "image/png", ext: ".png", raw: false };
+  const fits = !size || (size.width <= WEBP_MAX_SIDE && size.height <= WEBP_MAX_SIDE);
+  if (webp && (type === "image/webp" || /^\.webp$/i.test(ext)) && fits) return { mime: "image/webp", ext: ext || ".webp", raw: false };
   return { mime: "image/png", ext: ".png", raw: false };
 }
 
@@ -97,15 +109,37 @@ function freeName(base, ext, taken) {
   return name;
 }
 
-// 저장할 것들을 정한다. items: [{ id, name, type, crop }] (저장하기로 고른 것, 목록 순서).
+// 저장할 것들을 정한다. items: [{ id, name, type, crop, size: 자르고 남는 크기, more: 그 사진에서 더 자를 곳들 [{ crop, size }] }]
+// (저장하기로 고른 것, 목록 순서. more는 없어도 된다).
+// 자를 곳이 둘 이상인 사진(2026-12-01. 자르지 않는 곳은 세지 않는다)은 곳마다 이름에 번호를 붙여 따로 저장한다:
+//   { id, action: "crop", parts: [{ name: 이름_1.확장자 …, crop, overwrite }] }. 그 이름들 가운데 하나라도 쓸 수 없으면 " (2)"를 붙인다.
 // mode folder: 새 폴더에 같은 이름으로 저장한다. 자를 곳이 없는 사진은 원본 그대로 복사한다(그 폴더만으로 한 벌이 되게).
 //   그 폴더에 같은 이름이 있으면 덮어쓴다(overwrite 표시). 이번에 저장할 것끼리 이름이 겹치면 번호를 붙인다
 // mode beside: 원본 옆에 이름 뒤에 붙일 말을 붙여 저장한다. 자를 곳이 없는 사진은 건너뛴다. 원본이나 다른 파일을 덮어쓰지 않는다.
-// existing: 저장할 폴더에 이미 있는 파일 이름(소문자)
-// 돌려주는 것: [{ id, action: crop · copy · skip, name, overwrite }]
-export function planSaves(items, { mode, suffix = "", existing = new Set() }) {
+// existing: 저장할 폴더에 이미 있는 파일 이름(소문자), webp·format: outputType에 넘긴다 (WebP를 만들 수 있는지, 고른 저장 형식).
+// 저장 형식을 PNG로 골라도 자르지 않는 사진은 형식을 바꾸지 않고 그대로 복사한다
+// 돌려주는 것: [{ id, action: crop · copy · skip, name, overwrite, crop: 자를 곳(action이 crop일 때) }]
+export function planSaves(items, { mode, suffix = "", existing = new Set(), webp = true, format = "same" }) {
   const taken = new Set(mode === "beside" ? existing : []);
-  return items.map((item) => {
+  return items.map((rawItem) => {
+    // 자를 곳들 (자르지 않는 곳은 세지 않는다). 둘 이상이면 곳마다 번호를 붙여 따로 저장한다
+    const regions = [{ crop: rawItem.crop, size: rawItem.size }, ...(rawItem.more ?? [])].filter((region) => !isZero(region.crop));
+    if (regions.length > 1) {
+      const base = mode === "beside" ? `${baseOf(rawItem.name)}${suffix}` : baseOf(rawItem.name);
+      const exts = regions.map((region) => outputType(rawItem.name, rawItem.type, region.size, { webp, format }).ext);
+      // 이름_1, 이름_2 … 가운데 하나라도 쓸 수 없는 이름이면 " (2)"를 붙여 모두 다시 짓는다
+      let names = [];
+      for (let n = 1; ; n++) {
+        const stem = n === 1 ? base : `${base} (${n})`;
+        names = exts.map((ext, k) => `${stem}_${k + 1}${ext}`);
+        if (!names.some((name) => taken.has(name.toLowerCase()))) break;
+      }
+      for (const name of names) taken.add(name.toLowerCase());
+      const parts = regions.map((region, k) => ({ name: names[k], crop: region.crop, overwrite: mode === "folder" && existing.has(names[k].toLowerCase()) }));
+      return { id: rawItem.id, action: "crop", name: names[0], parts };
+    }
+    // 한 곳뿐이면 그곳을 쓴다 (첫 곳은 자르지 않고 더한 곳만 정했을 수 있다)
+    const item = regions.length ? { ...rawItem, ...regions[0] } : rawItem;
     const zero = isZero(item.crop);
     if (zero && mode === "beside") return { id: item.id, action: "skip", name: "" };
     if (zero) {
@@ -113,10 +147,10 @@ export function planSaves(items, { mode, suffix = "", existing = new Set() }) {
       taken.add(name.toLowerCase());
       return { id: item.id, action: "copy", name, overwrite: existing.has(name.toLowerCase()) };
     }
-    const { ext } = outputType(item.name, item.type);
+    const { ext } = outputType(item.name, item.type, item.size, { webp, format });
     const base = mode === "beside" ? `${baseOf(item.name)}${suffix}` : baseOf(item.name);
     const name = freeName(base, ext, taken);
     taken.add(name.toLowerCase());
-    return { id: item.id, action: "crop", name, overwrite: mode === "folder" && existing.has(name.toLowerCase()) };
+    return { id: item.id, action: "crop", name, crop: item.crop, overwrite: mode === "folder" && existing.has(name.toLowerCase()) };
   });
 }

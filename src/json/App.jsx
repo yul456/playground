@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fileSize, number } from "../shared/format.js";
 import { HUB_URL } from "../shared/site.js";
+import { useFileDrop } from "../shared/useFileDrop.js";
 import { JsonError, MAX_DEPTH, excerpt, locate, parseJson } from "./parse.js";
 import { SAMPLE } from "./sample.js";
 import Tree from "./Tree.jsx";
@@ -100,8 +101,13 @@ function ErrorCard({ error, onGo }) {
   );
 }
 
+// 끌어다 놓아 읽는 글 파일의 크기 한도
+const MAX_FILE = 20 * 1024 * 1024;
+
 export default function App() {
   const [settings, setSettings] = useState(loadSettings);
+  // 끌어다 놓은 파일을 읽지 못했을 때 알릴 말
+  const [dropNote, setDropNote] = useState("");
   // 읽은 결과(read)와 지금 보이는 모양(firstView). 글은 입력 칸이 들고 있고 여기에는 두지 않는다
   const [doc, setDoc] = useState(null);
   const [view, setView] = useState(null);
@@ -128,6 +134,8 @@ export default function App() {
   // 입력 칸의 글이 바뀌었다. typing이면(자판으로 고치는 중) 긴 글은 타자를 멈춘 뒤에 읽는다
   const load = useCallback(
     (text, typing = false) => {
+      // 글이 바뀌면(치기, 붙여넣기, 단추) 끌어다 놓기의 지난 알림은 지운다
+      setDropNote("");
       clearTimeout(timerRef.current);
       if (typing && text.length > SLOW_TEXT) timerRef.current = setTimeout(() => show(text), TYPING_WAIT);
       else show(text);
@@ -158,6 +166,30 @@ export default function App() {
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
   }, [replaceAll]);
+
+  // JSON 파일(.json 등 글 파일)을 화면 어디에든 끌어다 놓으면 그 내용을 넣는다 (2026-12-01. 글 비교와 같은 한도)
+  const dragging = useFileDrop(async (dataTransfer) => {
+    const file = dataTransfer.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_FILE) {
+      setDropNote(`"${file.name}"은 너무 커서 읽지 않았습니다 (20MB까지).`);
+      return;
+    }
+    let text;
+    try {
+      text = await file.text();
+    } catch {
+      // 폴더를 놓았거나 읽을 수 없는 파일
+      setDropNote(`"${file.name}"을(를) 읽지 못했습니다. 글 파일 하나를 놓아 주세요(폴더는 읽지 못합니다).`);
+      return;
+    }
+    if (text.includes(String.fromCharCode(0))) {
+      setDropNote(`"${file.name}"은 글 파일이 아닌 것 같아 읽지 않았습니다.`);
+      return;
+    }
+    setDropNote("");
+    replaceAll(text);
+  });
 
   const onPaste = (event) => {
     const pasted = event.clipboardData?.getData("text/plain") ?? "";
@@ -211,12 +243,12 @@ export default function App() {
   const rows = useMemo(() => (doc?.root && view ? visibleRows(doc.root, view.open, view.shown) : []), [doc, view]);
 
   return (
-    <main className="container json-page">
+    <main className={`container json-page${dragging ? " dragging" : ""}`}>
       <a className="back-link" href={HUB_URL}>
         ← Playground
       </a>
       <h1>JSON 보기</h1>
-      <p className="subtitle">JSON 글을 붙여 넣으면 구조대로 보여 줍니다. 항목마다 펼치거나 접어서 볼 수 있습니다.</p>
+      <p className="subtitle">JSON 글을 붙여 넣거나 JSON 파일을 끌어다 놓으면 구조대로 보여 줍니다. 항목마다 펼치거나 접어서 볼 수 있습니다.</p>
 
       <section className="card">
         <textarea
@@ -233,6 +265,11 @@ export default function App() {
           onInput={(event) => load(event.currentTarget.value, true)}
           onPaste={onPaste}
         />
+        {dropNote && (
+          <p className="json-dropnote" role="alert">
+            {dropNote}
+          </p>
+        )}
         <div className="json-inputbar">
           <div className="json-actions">
             <button type="button" className="secondary" onClick={() => replaceAll(SAMPLE)}>

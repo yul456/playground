@@ -9,6 +9,7 @@ import { movePhoto, outputName, partNames, plannedFormat, sortByName, stitchedSi
 import { describe, MADE } from "./progress.js";
 import ResultText from "./ResultText.jsx";
 import { isWriteBlockedError } from "../shared/folderAccess.js";
+import { fileIn, viewFile } from "../shared/viewFile.js";
 
 // 저장 창에 보일 형식
 const SAVE_TYPES = {
@@ -68,6 +69,9 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
   const stopRef = useRef(false);
   // 고른 파일에 쓰는 중인 스트림. 멈추기를 누르면 그만 쓰게 한다
   const savingRef = useRef(null);
+  // 이번에 저장한 곳 { target: 저장 창에서 고른 파일, dir: 고른 폴더 }. 결과 줄의 "보기"가 쓴다
+  const savedRef = useRef(null);
+  const [viewFailed, setViewFailed] = useState(false);
 
   // 사진을 하나씩 열어 크기를 잰다. 붙였을 때의 크기를 미리 알아야 저장 창에 알맞은 형식(JPG·PNG)을 보일 수 있다.
   // 한꺼번에 열면 큰 사진에서 메모리를 많이 써서 하나씩 한다
@@ -86,6 +90,7 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
   const signature = `${photos.map((photo) => photo.id).join()}|${suffix}|${format}|${quality}|${split}|${splitMode}`;
   useEffect(() => {
     setResult(null);
+    setViewFailed(false);
   }, [signature]);
 
   useEffect(() => {
@@ -193,6 +198,7 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
         (p) => setProgress(describe(p)),
         list.map(({ width, height }) => ({ width, height })),
       );
+      savedRef.current = { target, dir };
       outcome = await save(made, { target, dir, ext }, name);
     } catch (err) {
       if (target) await removeEmptyFile(target);
@@ -207,6 +213,13 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
     stopRef.current = true;
     cancelJob();
     savingRef.current?.abort(new DOMException("멈춤", "AbortError")).catch(() => {});
+  }
+
+  // 저장한 그림을 새 탭에서 연다 (저장 창에서 고른 파일이나, 여러 장이면 고른 폴더의 그 이름)
+  async function view(fileName) {
+    const { target, dir } = savedRef.current ?? {};
+    const opened = await viewFile(result?.savedTo === "file" ? () => target.getFile() : fileIn(dir, fileName));
+    setViewFailed(!opened);
   }
 
   let footerText = "";
@@ -300,7 +313,7 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
       </ol>
       <div className="st-out st-picked-out">
         <span className="st-name">→ {result?.name ?? shownName}</span>
-        {running ? <span>{progress?.text}</span> : <ResultText result={result} />}
+        {running ? <span>{progress?.text}</span> : <ResultText result={result} onView={view} />}
       </div>
       {running && (
         <div className="st-bar">
@@ -320,6 +333,7 @@ export default function PickedSection({ photos, setPhotos, onAdd, onRemove, suff
       {!result && plan?.note && <p className="st-fallback">JPG로 만들 수 없어 PNG로 저장합니다. {plan.note}.</p>}
       {result?.note && <p className="st-fallback">PNG로 저장했습니다. {result.note}.</p>}
       {result?.formatChanged && <p className="st-fallback">고른 파일과 형식이 달라져 다운로드 폴더로 받았습니다.</p>}
+      {viewFailed && <p className="st-fallback">파일을 열지 못했습니다. 파일을 옮겼거나 브라우저가 새 탭을 막았습니다.</p>}
       {result?.saveError && (
         <p className="st-fallback" title={result.saveError.detail}>
           {result.parts > 1 && result.fellBack < result.parts ? `${result.parts}장 중 ${result.fellBack}장은 ` : ""}

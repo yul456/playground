@@ -20,8 +20,10 @@ const CURSORS = { top: "ns-resize", bottom: "ns-resize", left: "ew-resize", righ
 const SNAP = 10;
 const SNAPPED = "#16a34a";
 
-// onChange(crop, kind): kind는 되돌리기 단위를 정한다 (live: 끄는 중, key: 화살표 키). 끌기를 시작하면 onBegin()을 한 번 부른다
-export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label }) {
+// onChange(crop, kind): kind는 되돌리기 단위를 정한다 (live: 끄는 중, key: 화살표 키). 끌기를 시작하면 onBegin()을 한 번 부른다.
+// 한 사진에서 여러 곳을 자를 때(2026-12-01): crop은 지금 고치는 곳이고, others는 다른 곳들 [{ crop, n: 몇 번 곳 }](점선으로 보이기만 한다),
+// number는 지금 고치는 곳의 번호다 (한 곳뿐이면 null)
+export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null }) {
   const stageRef = useRef(null);
   const mainRef = useRef(null);
   const loupeRef = useRef(null);
@@ -89,6 +91,28 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
     ctx.lineWidth = 1;
     ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
     ctx.strokeRect(x0 + 0.5, y0 + 0.5, Math.max(0, x1 - x0 - 1), Math.max(0, y1 - y0 - 1));
+    // 이 사진에서 함께 자를 다른 곳들: 점선 네모와 번호 (고치는 곳은 아니다)
+    const tag = (n, x, y, on) => {
+      ctx.font = "600 12px system-ui, sans-serif";
+      const w = ctx.measureText(String(n)).width + 10;
+      ctx.fillStyle = on ? "#f59e0b" : "rgba(15, 23, 42, 0.85)";
+      ctx.fillRect(x, y, w, 18);
+      ctx.fillStyle = "#fff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(n), x + 5, y + 9.5);
+    };
+    for (const other of others) {
+      const ox0 = other.crop.left * s;
+      const ox1 = (width - other.crop.right) * s;
+      const oy0 = other.crop.top * s;
+      const oy1 = (height - other.crop.bottom) * s;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.strokeRect(ox0 + 0.5, oy0 + 0.5, Math.max(0, ox1 - ox0 - 1), Math.max(0, oy1 - oy0 - 1));
+      ctx.setLineDash([]);
+      tag(other.n, ox0 + 2, oy0 + 2, false);
+    }
+    if (number) tag(number, x0 + 2, y0 + 2, true);
     // 직선 경계에 붙은 줄은 초록색
     ctx.strokeStyle = SNAPPED;
     ctx.lineWidth = 3;

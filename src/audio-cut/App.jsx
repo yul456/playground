@@ -6,6 +6,7 @@ import { HUB_URL } from "../shared/site.js";
 import { analyze, findSound, QUIET_LEVELS } from "./analyze.js";
 import { cutAudio, MIME, openAudio, snap } from "./audio.js";
 import Waveform from "./Waveform.jsx";
+import { useFileDrop } from "../shared/useFileDrop.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.audioCut.v1";
@@ -130,15 +131,19 @@ export default function App() {
     }
   }
 
-  async function onDrop(e) {
-    e.preventDefault();
-    const item = [...e.dataTransfer.items].find((i) => i.kind === "file");
+  // 화면 어디에 놓아도 받는다 (2026-12-01, shared/useFileDrop.js. 전에는 이 칸 위에 놓을 때만 받아서, 그 밖에 놓으면 브라우저가
+  // 그 파일을 열어 화면을 떠났다). 저장하는 중에는 받지 않는다
+  const dragging = useFileDrop(async (dataTransfer) => {
+    const item = [...dataTransfer.items].find((i) => i.kind === "file");
     if (!item) return;
-    // 끌어다 놓은 파일도 저장 창이 그 파일의 폴더에서 열리도록 핸들을 받아 둔다 (크롬·엣지)
-    const handle = (await item.getAsFileSystemHandle?.().catch(() => null)) ?? null;
-    const file = handle ? await handle.getFile() : item.getAsFile();
-    if (file) openFile(file, handle);
-  }
+    // 핸들과 파일은 기다리기 전에 함께 달라고 한다 (기다린 뒤에는 브라우저가 놓은 것의 목록을 비운다).
+    // 핸들이 있으면 저장 창이 그 파일의 폴더에서 열린다 (크롬·엣지)
+    const asked = item.getAsFileSystemHandle?.().catch(() => null);
+    const plain = item.getAsFile();
+    const handle = (await asked) ?? null;
+    const file = handle?.kind === "file" ? await handle.getFile() : plain;
+    if (file) openFile(file, handle?.kind === "file" ? handle : null);
+  }, Boolean(saving));
 
   // 듣기: from초부터 to초까지 원래 파일을 들려준다. 다시 누르면 앞의 듣기(run)는 그만둔다
   function play(from, to) {
@@ -242,7 +247,7 @@ export default function App() {
   const busy = Boolean(loading || saving);
 
   return (
-    <main className="container ac" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+    <main className={`container ac${dragging ? " dragging" : ""}`}>
       <a className="back-link" href={HUB_URL}>← Playground</a>
       <header>
         <h1>오디오 자르기</h1>

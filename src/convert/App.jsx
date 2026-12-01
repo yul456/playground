@@ -4,7 +4,7 @@ import { partRange } from "../shared/fileNames.js";
 import { fileSize, number } from "../shared/format.js";
 import { SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.js";
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
-import { explainSaveError, fileExists, SAVE_TRIES, saveToFolder } from "../shared/saveToFolder.js";
+import { explainSaveError, fileExists, removeEmptyFile, SAVE_TRIES, saveToFile, saveToFolder } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
 import {
   addFile,
@@ -19,7 +19,20 @@ import {
 } from "./folders.js";
 import { cancelJob, runJob } from "./jobs.js";
 import { DEFAULT_TARGET, SOURCES, TARGETS } from "./formats.js";
-import { WRITE_BLOCKED_NOTE, canPickFolder, pickFolder as chooseFolder, pickSaveFolder } from "../shared/folderAccess.js";
+import {
+  WRITE_BLOCKED_NOTE,
+  askToWrite,
+  canPickFolder,
+  canWriteNow,
+  isWriteBlockedError,
+  pickFolder as chooseFolder,
+  pickSaveFolder,
+  reopenFolder,
+} from "../shared/folderAccess.js";
+import { forgetFolder, recallFolder, rememberFolder } from "../shared/lastFolder.js";
+import { fileIn, viewFile } from "../shared/viewFile.js";
+import { dropRepeatedNames, dropTarget } from "../shared/dropItems.js";
+import { useFileDrop } from "../shared/useFileDrop.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.convert.v1";
@@ -70,7 +83,12 @@ function loadSettings() {
 // 결과를 기억할 이름. 폴더 경로와 파일 이름으로 만든다
 const itemKey = (folder, item) => `${folder.path.join("/")}/${item.name}`;
 
-function ResultText({ result, exists, tooLong, to }) {
+// 바꿀 것이 한 장뿐이고 결과도 한 장이면 그 파일 (아니면 null).
+// 파일을 직접 골랐을 때 이러면 저장할 폴더 대신 저장 창으로 자리와 이름을 묻는다 (2026-12-01 사용자 결정)
+const singleOf = (items) => (items.length === 1 && !items[0].exists && !items[0].tooLong && items[0].outs.length === 1 ? items[0] : null);
+
+// onView(name): 저장한 그림을 새 탭에서 연다 (2026-12-01. 다운로드로 받은 것은 폴더에 없어 단추를 보이지 않는다)
+function ResultText({ result, exists, tooLong, to, onView }) {
   if (!result) {
     if (exists) return <span className="cv-warn">같은 이름의 {to}가 이미 있어 건너뜁니다</span>;
     return tooLong ? <span className="cv-warn">{to} 한 장보다 길어 바꾸지 않습니다</span> : null;
@@ -78,12 +96,21 @@ function ResultText({ result, exists, tooLong, to }) {
   if (result.type === "done") {
     // 단색이나 글자가 많은 그림은 JPG가 PNG보다 커지기도 한다. 그런 결과는 눈에 띄게 알린다
     const bigger = result.to > result.from;
+    const viewable = result.savedTo === "folder" && !result.saveError;
     return (
-      <span className={bigger ? "cv-warn" : "cv-ok"}>
-        {result.savedTo === "folder" ? "저장함" : "다운로드함"} · {fileSize(result.from)} → {fileSize(result.to)} (
-        {Math.round((result.to / result.from) * 100)}%){result.parts > 1 && ` · ${result.parts}장으로 나눔`}
-        {bigger && " · 원본보다 커졌습니다"}
-      </span>
+      <>
+        <span className={bigger ? "cv-warn" : "cv-ok"}>
+          {result.savedTo === "folder" ? "저장함" : "다운로드함"} · {fileSize(result.from)} → {fileSize(result.to)} (
+          {Math.round((result.to / result.from) * 100)}%){result.parts > 1 && ` · ${result.parts}장으로 나눔`}
+          {bigger && " · 원본보다 커졌습니다"}
+        </span>
+        {viewable &&
+          result.names.map((name, k) => (
+            <button key={name} type="button" className="cv-view" title={`${name} 파일을 새 탭에서 엽니다`} onClick={() => onView(result, name)}>
+              {result.names.length > 1 ? `보기 ${k + 1}` : "보기"}
+            </button>
+          ))}
+      </>
     );
   }
   if (result.type === "skipped") return <span className="cv-warn">건너뜀: 같은 이름의 {to}가 이미 있습니다</span>;
@@ -100,7 +127,8 @@ export default function App() {
   // 그 형식 한 장에 담을 수 있는 높이에 한계가 있는지 (PNG는 없어 나누기 옵션을 보이지 않는다)
   const limited = Number.isFinite(target.maxSide);
   // 고른 폴더: { name, folders: [{ path, dir, files }] (folders.js scanDirectory), canSave: 원본 옆에 저장할 수 있는지 }.
-  // 파일을 직접 골랐으면 picked가 붙고 폴더가 하나뿐이다 (folders.js pickedScan). 저장할 폴더는 바꿀 때 묻는다
+  // 끌어다 놓은 폴더는 읽을 수만 있어 canSave가 "ask"다: 바꾸기를 누를 때 그 폴더(root)에 저장해도 되는지 브라우저가 묻는다.
+  // 파일을 직접 골랐으면(끌어다 놓은 파일도) picked가 붙고 폴더가 하나뿐이다 (folders.js pickedScan). 저장할 곳은 바꿀 때 묻는다
   const [source, setSource] = useState(null);
   // 체크를 끈 파일(itemKey). 폴더나 파일을 새로 고르면 모두 다시 켠다.
   // 폴더를 고른 뒤 바꿀 파일만 골라 둘 수 있다. 그러면 묻지 않고 원래 자리에 저장한다
@@ -113,16 +141,23 @@ export default function App() {
   const [notice, setNotice] = useState("");
   // 브라우저가 폴더에 쓰기를 막아 두었으면(회사 PC 정책 등) 읽기만 하고 결과는 다운로드로 받는다
   const [writeBlocked, setWriteBlocked] = useState(false);
+  // 지난번에 고른 폴더 (shared/lastFolder.js). 있으면 "다시 열기" 단추를 보인다
+  const [lastDir, setLastDir] = useState(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
-  // 파일을 직접 골랐을 때, 바꾸기를 누르고 고른 저장 폴더
+  // 파일을 직접 골랐을 때, 바꾸기를 누르고 고른 저장 폴더. 한 장만 바꿀 때는 저장 창에서 고른 파일(pickedFileRef)
   const pickedDirRef = useRef(null);
+  const pickedFileRef = useRef(null);
+  // 이번에 원본 옆에 저장할 수 있는지 (끌어다 놓은 폴더는 바꾸기를 누를 때 물어서 정한다)
+  const canSaveRef = useRef(false);
   const allRef = useRef(null);
   const stopRef = useRef(false);
   // 폴더에 쓰는 중인 스트림. 멈추기를 누르면 그만 쓰게 한다
   const savingRef = useRef(null);
   const running = status === "running";
   const busy = running || status === "scanning";
+  // 저장 창을 띄울 수 있는지 (크롬·엣지, 쓰기를 막아 두지 않은 브라우저)
+  const canAskFile = typeof window.showSaveFilePicker === "function" && !writeBlocked;
 
   useEffect(() => {
     try {
@@ -131,6 +166,16 @@ export default function App() {
       // 저장 실패는 무시한다. 화면에서는 계속 쓸 수 있다
     }
   }, [settings]);
+
+  useEffect(() => {
+    recallFolder("convert").then(setLastDir);
+  }, []);
+
+  // 고른(끌어다 놓은) 폴더를 다음에 다시 열 수 있게 기억한다
+  function remember(dir) {
+    rememberFolder("convert", dir);
+    setLastDir(dir);
+  }
 
   // 바꾸는 동안 탭을 닫거나 새로 고치려 하면 브라우저가 한 번 묻게 한다
   useEffect(() => {
@@ -174,6 +219,31 @@ export default function App() {
       const scan = await measureFiles(await scanDirectory(dir), direction);
       const { writable } = chosen;
       open(scan, writable);
+      remember(dir);
+    } catch (err) {
+      setSource(null);
+      setStatus("idle");
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
+  }
+
+  // 지난번에 고른 폴더를 다시 연다. 브라우저가 그 폴더를 써도 되는지 한 번 물을 수 있다
+  async function reopenLast() {
+    setNotice("");
+    const opened = await reopenFolder(lastDir, { blocked: writeBlocked });
+    if (opened.denied) {
+      setNotice(`"${lastDir.name}" 폴더를 여는 것을 허용하지 않아 열지 못했습니다.`);
+      return;
+    }
+    if (opened.gone) {
+      setNotice(`"${lastDir.name}" 폴더를 찾지 못했습니다. 옮겼거나 이름을 바꿨으면 "폴더 고르기"로 다시 골라 주세요.`);
+      forgetFolder("convert");
+      setLastDir(null);
+      return;
+    }
+    setStatus("scanning");
+    try {
+      open(await measureFiles(await scanDirectory(opened.dir), direction), opened.writable);
     } catch (err) {
       setSource(null);
       setStatus("idle");
@@ -228,6 +298,37 @@ export default function App() {
     if (files.length) openMeasured(pickedScan(files.map((file) => ({ name: file.name, file }))), false);
   }
 
+  // 화면에 끌어다 놓은 폴더 하나(그 안의 폴더까지)나 파일들을 연다. 폴더는 "폴더 고르기", 파일은 "파일 고르기"와 같다.
+  // 끌어다 놓은 폴더는 읽을 수만 있어서, 저장해도 되는지는 바꾸기를 누를 때 묻는다
+  async function onDropped(dataTransfer) {
+    setNotice("");
+    const dropped = await dropTarget(dataTransfer);
+    if (!dropped) return;
+    if (dropped.notice) {
+      setNotice(dropped.notice);
+      return;
+    }
+    if (dropped.files) {
+      // 서로 다른 폴더의 같은 이름 파일을 한꺼번에 놓았으면 처음 것만 받는다
+      const { files, repeated } = dropRepeatedNames(dropped.files);
+      if (repeated) setNotice(`이름이 같은 파일 ${number(repeated)}개는 뺐습니다. 결과를 한 폴더에 같은 이름으로 저장해서 하나만 바꿀 수 있습니다.`);
+      openMeasured({ ...pickedScan(files), name: "끌어다 놓은 파일" }, false);
+      return;
+    }
+    setStatus("scanning");
+    try {
+      const scan = await measureFiles(await scanDirectory(dropped.dir), direction);
+      const writable = !writeBlocked && (await canWriteNow(dropped.dir));
+      open({ ...scan, root: dropped.dir }, writable || (writeBlocked ? false : "ask"));
+      remember(dropped.dir);
+    } catch (err) {
+      setSource(null);
+      setStatus("idle");
+      setNotice(`폴더를 읽지 못했습니다. ${err.message}`);
+    }
+  }
+  const dragging = useFileDrop(onDropped, busy);
+
   // 작업자가 알려 오는 진행을 이 파일 안의 비율과 글로 바꾼다
   const describe = ({ phase, part, parts }) => {
     if (phase === "open") return { fraction: 0.1, text: "여는 중" };
@@ -243,9 +344,11 @@ export default function App() {
   // 파일을 직접 골랐으면 바꾸기를 누를 때 고른 폴더에 저장한다.
   // 너무 길어 여러 장으로 나눴으면 이름에 번호를 붙여(x_1.jpg …) 모두 저장한다. 끝내 저장하지 못한 장만 다운로드로 받는다
   async function convertOne(folder, item, report) {
+    // 저장 창에서 고른 파일 (파일을 직접 골랐고 바꿀 것이 한 장일 때)
+    const toFile = pickedFileRef.current;
     let dir = null;
     if (source.picked) dir = pickedDirRef.current;
-    else if (source.canSave) dir = folder.dir;
+    else if (canSaveRef.current) dir = folder.dir;
     // 폴더를 읽은 뒤에 같은 이름의 파일이 생겼을 수도 있다. 덮어쓰지 않도록 바꾸기 전에 한 번 더 본다
     if (dir && (await anyExists(dir, item.outs))) return { type: "skipped" };
     const file = item.source.file ?? (await item.source.handle.getFile());
@@ -257,6 +360,29 @@ export default function App() {
     if (dir && names.length !== item.outs.length && (await anyExists(dir, names))) return { type: "skipped" };
     const to = made.parts.reduce((sum, part) => sum + part.blob.size, 0);
     const result = { type: "done", from: file.size, to, parts: names.length, names };
+    const saving = (which = "") => ({
+      stopped: () => stopRef.current,
+      hold: (writable) => {
+        savingRef.current = writable;
+      },
+      onTry: (n) => report({ fraction: 0.9, text: `${n === 1 ? "저장하는 중" : `다시 저장하는 중 (${n}/${SAVE_TRIES})`}${which}` }),
+    });
+    if (toFile) {
+      if (names.length > 1) {
+        // 크기를 미리 읽지 못한 그림이 여러 장으로 나뉘었다. 파일 하나에 담을 수 없어 다운로드로 받는다
+        made.parts.forEach((part, k) => download(part.blob, names[k]));
+        const saveError = { text: `길어서 ${names.length}장으로 나뉘어 파일 하나에 담을 수 없었습니다.` };
+        return { ...result, savedTo: "download", toFile: true, fellBack: names.length, saveError };
+      }
+      const saved = await saveToFile(toFile, made.parts[0].blob, saving());
+      if (saved.cancelled) return { type: "cancelled" };
+      if (!saved.ok) {
+        download(made.parts[0].blob, names[0]);
+        return { ...result, savedTo: "download", toFile: true, fellBack: 1, saveError: explainSaveError(saved.error) };
+      }
+      // 저장 창에서 이름을 바꿨을 수 있다
+      return { ...result, names: [toFile.name], savedTo: "folder", file: toFile };
+    }
     if (!dir) {
       made.parts.forEach((part, k) => download(part.blob, names[k]));
       return { ...result, savedTo: "download" };
@@ -265,13 +391,7 @@ export default function App() {
     let fellBack = 0;
     for (const [k, part] of made.parts.entries()) {
       const which = names.length > 1 ? ` (${k + 1}/${names.length}장)` : "";
-      const saved = await saveToFolder(dir, names[k], part.blob, {
-        stopped: () => stopRef.current,
-        hold: (writable) => {
-          savingRef.current = writable;
-        },
-        onTry: (n) => report({ fraction: 0.9, text: `${n === 1 ? "저장하는 중" : `다시 저장하는 중 (${n}/${SAVE_TRIES})`}${which}` }),
-      });
+      const saved = await saveToFolder(dir, names[k], part.blob, saving(which));
       if (saved.cancelled) return { type: "cancelled" };
       if (!saved.ok) {
         download(part.blob, names[k]);
@@ -279,24 +399,54 @@ export default function App() {
         fellBack++;
       }
     }
-    if (!fellBack) return { ...result, savedTo: "folder" };
+    // dir: 저장한 폴더 (결과 줄의 "보기"가 쓴다)
+    if (!fellBack) return { ...result, savedTo: "folder", dir };
     return { ...result, savedTo: fellBack === names.length ? "download" : "folder", saveError, fellBack };
   }
 
+  // 저장한 그림을 새 탭에서 연다 (저장 창에서 고른 파일이나, 저장한 폴더의 그 이름)
+  async function view(result, name) {
+    const opened = await viewFile(result.file ? () => result.file.getFile() : fileIn(result.dir, name));
+    if (!opened) setNotice(`"${name}" 파일을 열지 못했습니다. 파일을 옮겼거나 브라우저가 새 탭을 막았습니다.`);
+  }
+
   async function start() {
-    // 파일을 직접 골랐으면 그 폴더에 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 첫 파일이 있는 폴더에서 열린다.
-    // 이 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
+    const jobs = planFolders(source, direction, settings.split)
+      .flatMap((folder) => folder.items.map((item) => ({ folder, item, key: itemKey(folder, item) })))
+      .filter((job) => !off.has(job.key));
+    // 저장할 곳을 묻는 창은 버튼을 누른 바로 그때만 띄울 수 있어서 맨 먼저 한다
     let pickedDir = null;
-    if (source.picked) {
+    let pickedFile = null;
+    let canSave = source.canSave === true;
+    const one = source.picked && canAskFile ? singleOf(jobs.map((job) => job.item)) : null;
+    if (one) {
+      // 한 장만 바꿀 때는 저장 창으로 자리와 이름을 묻는다. 그 파일이 있는 폴더에서 열린다
+      try {
+        pickedFile = await window.showSaveFilePicker({
+          id: "convert-save-file",
+          suggestedName: one.out,
+          startIn: one.source.handle ?? "pictures",
+          types: [{ description: target.label, accept: { [target.type]: [`.${target.ext}`] } }],
+        });
+      } catch (err) {
+        if (err.name === "AbortError") return; // 고르지 않고 닫음
+        // 창을 띄우지 못하면(파일 쓰기를 막아 둔 브라우저 등) 다운로드로 받는다. 쓰기가 막힌 것이면 다음부터 묻지 않는다
+        if (isWriteBlockedError(err)) setWriteBlocked(true);
+      }
+    } else if (source.picked) {
+      // 파일을 직접 골랐으면 그 폴더에 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 첫 파일이 있는 폴더에서 열린다
       const where = await pickSaveFolder({ id: "convert-save", startIn: source.folders[0].files[0]?.handle ?? "pictures", blocked: writeBlocked });
       if (where.cancelled) return; // 고르지 않고 닫음
       if (where.blocked) setWriteBlocked(true); // 쓰기가 막힌 것을 이번에 알았다. 이번 것도 다음 것도 다운로드로 받는다
       pickedDir = where.dir ?? null;
+    } else if (source.canSave === "ask") {
+      // 끌어다 놓은 폴더: 이 폴더에 저장해도 되는지 브라우저가 묻는다. 허락하지 않으면 다운로드로 받는다
+      canSave = await askToWrite(source.root);
+      if (canSave) setSource((s) => ({ ...s, canSave: true }));
     }
     pickedDirRef.current = pickedDir;
-    const jobs = planFolders(source, direction, settings.split)
-      .flatMap((folder) => folder.items.map((item) => ({ folder, item, key: itemKey(folder, item) })))
-      .filter((job) => !off.has(job.key));
+    pickedFileRef.current = pickedFile;
+    canSaveRef.current = canSave;
     stopRef.current = false;
     setStatus("running");
     setResults({});
@@ -325,6 +475,8 @@ export default function App() {
       }
       if (result.type === "cancelled") break;
     }
+    // 저장 창은 새 이름을 고르면 빈 파일을 먼저 만든다. 바꾸지 못했거나 멈췄으면 그 빈 파일을 지운다
+    if (pickedFile) await removeEmptyFile(pickedFile);
     setProgress(null);
     setStatus("done");
   }
@@ -344,7 +496,8 @@ export default function App() {
     measureFiles(source, direction).then((measured) => {
       if (gone) return;
       const changed = measured.folders.some((folder, k) => folder.files.some((file, j) => file !== source.folders[k].files[j]));
-      if (changed) setSource(measured);
+      // 재는 동안 다른 폴더나 파일을 열었으면 버린다. 안 그러면 화면이 옛 폴더로 되돌아간다 (2026-12-01 검토에서 찾음)
+      if (changed) setSource((now) => (now === source ? measured : now));
     });
     return () => {
       gone = true;
@@ -416,8 +569,12 @@ export default function App() {
   }
 
   let saveNote;
-  if (source?.picked && canPickFolder() && !writeBlocked) {
+  if (source?.picked && canAskFile && singleOf(chosen)) {
+    saveNote = "바꿀 때 저장 창으로 저장할 자리와 이름을 묻습니다. 창은 그 파일이 있는 폴더에서 열립니다. 원본은 그대로 둡니다.";
+  } else if (source?.picked && canPickFolder() && !writeBlocked) {
     saveNote = `바꿀 때 저장할 폴더를 묻습니다. 창은 첫 파일이 있는 폴더에서 열리고, 그 폴더를 그대로 고르면 원본 옆에 저장됩니다. 묻지 않고 원래 자리에 저장하려면 "폴더 고르기"로 폴더를 고른 뒤 바꿀 파일만 체크하세요.`;
+  } else if (source?.canSave === "ask") {
+    saveNote = "바꾸기를 누르면 이 폴더에 저장해도 되는지 브라우저가 묻습니다. 허용하면 바꾼 파일을 원본과 같은 폴더에 저장하고, 허용하지 않으면 다운로드 폴더로 받습니다. 원본은 그대로 둡니다.";
   } else if (source) {
     saveNote = source.canSave
       ? `바꾼 파일은 원본과 같은 폴더에 저장합니다. 원본은 그대로 둡니다.`
@@ -456,13 +613,14 @@ export default function App() {
   }
 
   return (
-    <main className="container">
+    <main className={`container cv-page${dragging ? " dragging" : ""}`}>
       <a className="back-link" href={HUB_URL}>← Playground</a>
       <header>
         <h1>사진 형식 바꾸기</h1>
         <p className="subtitle">
           폴더를 고르면 그 폴더와 안의 폴더에 있는 사진을 JPG·PNG·WebP로 바꿔 원본과 같은 자리에 저장합니다. 바꿀 파일을
-          직접 고를 수도 있습니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만 처리합니다.
+          직접 고르거나, 폴더나 파일을 이 화면에 끌어다 놓아도 됩니다. 사진은 이 PC 밖으로 나가지 않고 브라우저 안에서만
+          처리합니다.
         </p>
       </header>
 
@@ -549,6 +707,11 @@ export default function App() {
           <button type="button" className="secondary" onClick={pickFiles} disabled={busy}>
             {source?.picked ? "다른 파일 고르기" : "파일 고르기"}
           </button>
+          {lastDir && !source && (
+            <button type="button" className="secondary" onClick={reopenLast} disabled={busy} title="지난번에 고른 폴더를 다시 엽니다">
+              "{lastDir.name}" 다시 열기
+            </button>
+          )}
           <input ref={inputRef} type="file" webkitdirectory="" multiple hidden onChange={onFiles} />
           <input ref={fileInputRef} type="file" accept={Object.values(direction.accept).flat().join(",")} multiple hidden onChange={onPickedFiles} />
         </div>
@@ -572,7 +735,7 @@ export default function App() {
             </span>
           </div>
           {folders.length === 0 ? (
-            <p>이 폴더와 그 안의 폴더에는 바꿀 사진({direction.from})이 없습니다.</p>
+            <p>{source.picked ? `바꿀 사진(${direction.from})이 없습니다.` : `이 폴더와 그 안의 폴더에는 바꿀 사진(${direction.from})이 없습니다.`}</p>
           ) : (
             <>
               <label className="cv-all">
@@ -622,13 +785,14 @@ export default function App() {
                                 {current ? (
                                   <span>{progress.text}</span>
                                 ) : (
-                                  <ResultText result={result} exists={checked && item.exists} tooLong={checked && item.tooLong} to={direction.to} />
+                                  <ResultText result={result} exists={checked && item.exists} tooLong={checked && item.tooLong} to={direction.to} onView={view} />
                                 )}
                               </div>
                               {result?.saveError && (
                                 <p className="cv-fallback" title={result.saveError.detail}>
                                   {result.parts > 1 && result.fellBack < result.parts ? `${result.parts}장 중 ${result.fellBack}장은 ` : ""}
-                                  {source.picked ? "고른 폴더에" : "원본 옆에"} 저장하지 못해 다운로드 폴더로 받았습니다. {result.saveError.text}
+                                  {result.toFile ? "고른 파일에" : source.picked ? "고른 폴더에" : "원본 옆에"} 저장하지 못해 다운로드 폴더로
+                                  받았습니다. {result.saveError.text}
                                 </p>
                               )}
                             </li>
@@ -687,7 +851,16 @@ export default function App() {
           </li>
           <li>
             파일 고르기는 고른 파일만 바꿉니다. 브라우저가 고른 파일의 폴더에 쓸 권한은 주지 않아서, 바꿀 때 저장할 폴더를
-            한 번 묻습니다. 묻지 않게 하려면 폴더 고르기를 쓰세요.
+            한 번 묻습니다. 한 장만 바꿀 때는 폴더 대신 저장 창으로 자리와 이름을 묻습니다. 묻지 않게 하려면 폴더 고르기를
+            쓰세요.
+          </li>
+          <li>
+            폴더를 한 번 고르면 다음에 열 때 "○○ 다시 열기" 단추가 나옵니다. 누르면 그 폴더를 바로 다시 엽니다(브라우저가
+            허용할지 한 번 물을 수 있습니다). 저장한 그림은 결과 줄의 "보기"로 새 탭에서 확인합니다.
+          </li>
+          <li>
+            폴더 하나나 파일들을 이 화면에 끌어다 놓아도 됩니다. 끌어다 놓은 폴더는 바꾸기를 누를 때 그 폴더에 저장해도
+            되는지 브라우저가 한 번 묻고, 끌어다 놓은 파일은 파일 고르기와 같습니다.
           </li>
           <li>
             같은 이름의 파일이 이미 있으면 덮어쓰지 않고 건너뜁니다. 한 폴더에 x.png와 x.webp가 함께 있으면 둘 다 x.jpg가 되므로,

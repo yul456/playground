@@ -2,7 +2,8 @@
 // 자른 그림을 브라우저 인코더로 만들면 원본의 색 정보(아이폰 스크린샷의 Display P3 등)가 빠진다.
 // 그래서 원본 화소를 색 변환 없이 풀어 자르고, 원본의 색 정보 조각을 결과에 옮겨 넣는다. 그러면 PNG는 자른 곳 말고는
 // 화소와 색 정보가 원본과 같다 (크롬 157: PNG에는 색 정보 조각을 쓰지 않고, JPG에는 sRGB 정보(APP2)를 넣는다).
-// 브라우저 API를 쓰지 않아 Node에서 시험할 수 있다. read(start, end)는 파일의 그 범위 바이트(Uint8Array)를 돌려준다
+// 화면 API를 쓰지 않아 Node에서 시험할 수 있다. read(start, end)는 파일의 그 범위 바이트(Uint8Array)를 돌려준다
+import { crc32 } from "../shared/resultMark.js";
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 // 옮겨 넣을 PNG 조각: 색 정보(iCCP·sRGB·gAMA·cHRM·cICP)와 인쇄 해상도(pHYs).
@@ -133,6 +134,28 @@ const join = (parts) => {
   }
   return out;
 };
+
+// 원본 JPG의 색 정보(ICC)를 PNG의 색 정보 조각(iCCP)으로 만든다 (JPG를 잘라 PNG로 저장할 때. 2026-12-01).
+// 색 정보가 없거나 조각이 빠져 있으면 빈 배열이다 (그때 그림은 색 정보 없는 PNG가 되고, 보는 프로그램은 sRGB로 본다. 색 정보 없는 JPG와 같다)
+export async function jpegIccAsPngChunks(read) {
+  const segments = await jpegIccSegments(read);
+  if (!segments.length) return [];
+  // 조각마다: FF E2 · 길이(2) · "ICC_PROFILE\0"(12) · 순번(1, 1부터) · 전체 수(1) · 데이터
+  const parts = segments.map((segment) => ({ order: segment[16], total: segment[17], data: segment.subarray(18) })).sort((a, b) => a.order - b.order);
+  if (parts.some((part, k) => part.order !== k + 1 || part.total !== parts.length)) return [];
+  const profile = join(parts.map((part) => part.data));
+  const packed = new Uint8Array(await new Response(new Blob([profile]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  // iCCP의 데이터: 이름("ICC Profile") + 0 + 압축 방식(0) + 압축한(zlib) 색 정보
+  const data = join([Uint8Array.from([73, 67, 67, 32, 80, 114, 111, 102, 105, 108, 101, 0, 0]), packed]);
+  // 조각: 길이(4) + 종류(4) + 데이터 + CRC(종류와 데이터의 검사값)
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length);
+  chunk.set([105, 67, 67, 80], 4); // "iCCP"
+  chunk.set(data, 8);
+  view.setUint32(8 + data.length, crc32(chunk.subarray(4, 8 + data.length)));
+  return [chunk];
+}
 
 // 브라우저가 만든 PNG(bytes)에 원본의 조각들을 넣는다. 머리(IHDR) 바로 뒤에 넣고, 같은 종류의 조각이 있으면 뺀다
 export function withPngChunks(bytes, chunks) {

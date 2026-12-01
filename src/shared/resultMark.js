@@ -27,7 +27,8 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(bytes) {
+// PNG 조각의 검사값 (사진 자르기도 색 정보 조각을 만들 때 쓴다)
+export function crc32(bytes) {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;

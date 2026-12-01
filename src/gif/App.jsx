@@ -3,7 +3,7 @@ import { download } from "../shared/download.js";
 import { fileSize, number } from "../shared/format.js";
 import { explainSaveError, saveToFile } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
-import { frameDelay, frameTimes, GifWriter, outputSize } from "./gifEncode.js";
+import { fitRegion, frameDelay, frameTimes, GifWriter, outputSize } from "./gifEncode.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.gif.v1";
@@ -20,6 +20,9 @@ const QUALITIES = [
   { key: "small", label: "작게", tolerance: 16, hint: "용량이 가장 작습니다. 천천히 바뀌는 곳이 뚝뚝 끊겨 보일 수 있습니다." },
 ];
 const DEFAULT_QUALITY = "normal";
+// 배속 (2026-12-01): 영상의 구간을 이만큼 빠르게(1보다 작으면 느리게) 담는다. 초당 장수는 그대로이고 영상에서 뽑는 간격이 달라진다
+const SPEEDS = [0.5, 1, 1.5, 2, 4];
+const DEFAULT_SPEED = 1;
 // 처음 잡아 두는 구간 길이(초)와, 만들 수 있는 가장 많은 장수·화소 수(장수 × 폭 × 높이)
 const FIRST_LENGTH = 5;
 const MAX_FRAMES = 600;
@@ -27,15 +30,17 @@ const MAX_PIXELS = 400_000_000;
 // 이보다 크면 메신저·게시판에 올리기 어렵다고 알린다
 const BIG_FILE = 20 * 1024 * 1024;
 
-// 설정: { width(WIDTHS), rate(RATES), quality(QUALITIES의 key), dither: 색 띠 줄이기 }
+// 설정: { width(WIDTHS), rate(RATES), quality(QUALITIES의 key), dither: 색 띠 줄이기, speed(SPEEDS) }
+// 담을 영역(화면의 일부)은 영상마다 달라서 저장하지 않는다
 function loadSettings() {
-  const settings = { width: DEFAULT_WIDTH, rate: DEFAULT_RATE, quality: DEFAULT_QUALITY, dither: false };
+  const settings = { width: DEFAULT_WIDTH, rate: DEFAULT_RATE, quality: DEFAULT_QUALITY, dither: false, speed: DEFAULT_SPEED };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (WIDTHS.includes(saved?.width)) settings.width = saved.width;
     if (RATES.includes(saved?.rate)) settings.rate = saved.rate;
     if (QUALITIES.some((q) => q.key === saved?.quality)) settings.quality = saved.quality;
     if (typeof saved?.dither === "boolean") settings.dither = saved.dither;
+    if (SPEEDS.includes(saved?.speed)) settings.speed = saved.speed;
   } catch {
     // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 기본값으로 시작한다
   }
@@ -80,6 +85,12 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [saved, setSaved] = useState(null);
   const [over, setOver] = useState(false);
+  // 담을 영역 (2026-12-01): 화면의 일부만 담을 때의 네모 { left, top, width, height } (영상 화소). null이면 화면 전체.
+  // picking: 영역을 고르는 중(영상 위를 끌어 네모를 그린다. 그동안은 재생기를 누를 수 없다), draft: 끄는 중인 네모
+  const [region, setRegion] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const [draft, setDraft] = useState(null);
+  const dragRef = useRef(null);
   const openedRef = useRef(null); // Mediabunny로 연 영상 (video.js의 openVideo)
   const playerRef = useRef(null);
   const inputRef = useRef(null);
@@ -103,6 +114,16 @@ export default function App() {
     },
     [],
   );
+
+  // 재생기의 크기가 바뀌면(창 크기를 바꿨을 때, 영상의 비율을 알게 됐을 때) 고른 영역의 네모를 그 자리에 다시 그린다
+  const [, redraw] = useState(0);
+  const hasVideo = Boolean(video);
+  useEffect(() => {
+    if (!hasVideo) return undefined;
+    const observer = new ResizeObserver(() => redraw((n) => n + 1));
+    observer.observe(playerRef.current);
+    return () => observer.disconnect();
+  }, [hasVideo]);
 
   // 창 어디에 떨어뜨려도 브라우저가 그 파일을 열어 화면을 떠나지 않게 한다
   useEffect(() => {
@@ -131,6 +152,9 @@ export default function App() {
     clearResult();
     setProgress(null);
     setNotice("");
+    setRegion(null);
+    setPicking(false);
+    setDraft(null);
     setVideo((old) => {
       if (old) URL.revokeObjectURL(old.url);
       return { name: file.name, url: URL.createObjectURL(file), handle, opening: true, info: null };
@@ -176,9 +200,13 @@ export default function App() {
 
   const info = video?.info;
   const duration = info?.duration ?? 0;
-  const size = info ? outputSize(info.width, info.height, settings.width) : null;
+  // 담을 곳의 크기: 영역을 골랐으면 그 네모, 아니면 화면 전체
+  const frameBox = info ? (region ?? { left: 0, top: 0, width: info.width, height: info.height }) : null;
+  const size = info ? outputSize(frameBox.width, frameBox.height, settings.width) : null;
   const length = Math.max(0, range.end - range.start);
-  const frames = info ? frameTimes(range.start, range.end, settings.rate).length : 0;
+  // 배속: 영상에서 (배속 ÷ 초당 장수)초마다 한 장을 뽑아, 초당 장수대로 보인다
+  const sampleRate = settings.rate / settings.speed;
+  const frames = info ? frameTimes(range.start, range.end, sampleRate).length : 0;
   const quality = QUALITIES.find((q) => q.key === settings.quality);
   const running = Boolean(progress);
   let problem = "";
@@ -221,15 +249,16 @@ export default function App() {
     stopRef.current = false;
     clearResult();
     setNotice("");
+    setPicking(false);
     const { width, height } = size;
-    const times = frameTimes(opened.start + range.start, opened.start + range.end, settings.rate);
+    const times = frameTimes(opened.start + range.start, opened.start + range.end, sampleRate);
     setProgress({ done: 0, total: times.length, size: 0 });
     try {
       const { renderFrames } = await loadVideoCode();
       const writer = new GifWriter(width, height, { tolerance: quality.tolerance, dither: settings.dither });
       let done = 0;
       let missing = 0;
-      for await (const rgba of renderFrames(opened, times, width, height)) {
+      for await (const rgba of renderFrames(opened, times, width, height, region)) {
         if (stopRef.current || run !== runRef.current) return;
         if (rgba) writer.addFrame(rgba, frameDelay(done, settings.rate));
         else if (writer.frames.length) writer.frames[writer.frames.length - 1].delay += frameDelay(done, settings.rate);
@@ -247,6 +276,54 @@ export default function App() {
       if (run === runRef.current) setProgress(null);
     }
   }
+
+  // ---- 담을 영역 고르기: 영상 위를 끌어 네모를 그린다 ----
+  // 영상 칸 안에서 영상이 실제로 그려진 자리 (칸과 영상의 비율이 다르면 위아래나 양옆이 빈다)
+  function shownBox() {
+    const player = playerRef.current;
+    if (!player || !info) return null;
+    const scale = Math.min(player.clientWidth / info.width, player.clientHeight / info.height);
+    return { scale, left: (player.clientWidth - info.width * scale) / 2, top: (player.clientHeight - info.height * scale) / 2 };
+  }
+  // 마우스 자리 → 영상 화소
+  function videoPoint(event) {
+    const shown = shownBox();
+    const rect = playerRef.current.getBoundingClientRect();
+    return {
+      x: clamp((event.clientX - rect.left - shown.left) / shown.scale, 0, info.width),
+      y: clamp((event.clientY - rect.top - shown.top) / shown.scale, 0, info.height),
+    };
+  }
+  const boxOf = (from, to) => ({ left: Math.min(from.x, to.x), top: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) });
+  function onRegionDown(event) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = videoPoint(event);
+    setDraft({ left: dragRef.current.x, top: dragRef.current.y, width: 0, height: 0 });
+  }
+  function onRegionMove(event) {
+    if (dragRef.current) setDraft(boxOf(dragRef.current, videoPoint(event)));
+  }
+  function onRegionUp(event) {
+    if (!dragRef.current) return;
+    const picked = fitRegion(boxOf(dragRef.current, videoPoint(event)), info.width, info.height);
+    onRegionCancel();
+    // 너무 작게 끌었으면(그냥 누른 것) 그대로 둔다. 영상 전체를 끌었으면 화면 전체(null)다
+    if (picked === undefined) return;
+    setRegion(picked);
+    setPicking(false);
+  }
+  function onRegionCancel() {
+    dragRef.current = null;
+    setDraft(null);
+  }
+  // 화면에 보일 네모 (영상 칸 안의 자리, CSS px)
+  const shownRegion = (() => {
+    const box = draft ?? region;
+    const shown = box && shownBox();
+    if (!shown) return null;
+    return { left: shown.left + box.left * shown.scale, top: shown.top + box.top * shown.scale, width: box.width * shown.scale, height: box.height * shown.scale };
+  })();
 
   async function save() {
     let target = null;
@@ -325,20 +402,25 @@ export default function App() {
           </p>
         )}
         {video && (
-          // 재생기가 못 트는 영상도 있다(코덱). 그래도 구간은 숫자로 고를 수 있다
-          <video
-            ref={playerRef}
-            className="gif-player"
-            src={video.url}
-            controls
-            muted
-            playsInline
-            preload="metadata"
-            onTimeUpdate={onTimeUpdate}
-            onSeeking={() => {
-              if (previewRef.current !== null && playerRef.current.currentTime > previewRef.current) previewRef.current = null;
-            }}
-          />
+          <div className="gif-stage">
+            {/* 재생기가 못 트는 영상도 있다(코덱). 그래도 구간은 숫자로 고를 수 있다 */}
+            <video
+              ref={playerRef}
+              className="gif-player"
+              src={video.url}
+              controls={!picking}
+              muted
+              playsInline
+              preload="metadata"
+              onTimeUpdate={onTimeUpdate}
+              onSeeking={() => {
+                if (previewRef.current !== null && playerRef.current.currentTime > previewRef.current) previewRef.current = null;
+              }}
+            />
+            {/* 영역을 고르는 동안에는 영상 위를 끌어 네모를 그린다. 고른 뒤에는 네모만 보이고 재생기를 누를 수 있다 */}
+            {picking && info && <div className="gif-cropper" onPointerDown={onRegionDown} onPointerMove={onRegionMove} onPointerUp={onRegionUp} onPointerCancel={onRegionCancel} />}
+            {shownRegion && <div className="gif-region" style={{ left: shownRegion.left, top: shownRegion.top, width: shownRegion.width, height: shownRegion.height }} />}
+          </div>
         )}
         {video?.opening && <p className="gif-muted">영상을 살펴보는 중…</p>}
       </section>
@@ -384,12 +466,35 @@ export default function App() {
             </button>
           </fieldset>
 
+          <div className="gif-options gif-region-row">
+            <span className="gif-legend">담을 곳</span>
+            <span className="gif-region-text">
+              {region ? `화면의 일부 ${number(region.width)}×${number(region.height)}px (왼쪽 ${number(region.left)}, 위 ${number(region.top)})` : `화면 전체 ${number(info.width)}×${number(info.height)}px`}
+            </span>
+            <button type="button" className="secondary" disabled={running} aria-pressed={picking} onClick={() => setPicking((on) => !on)}>
+              {picking ? "고르기 그만" : "영역 고르기"}
+            </button>
+            {region && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={running}
+                onClick={() => {
+                  setRegion(null);
+                  setPicking(false);
+                }}
+              >
+                화면 전체로
+              </button>
+            )}
+          </div>
+          {picking && <p className="gif-hint">위의 영상에서 담을 곳을 끌어서 네모로 그리세요. 고르는 동안에는 재생 단추를 누를 수 없습니다.</p>}
           <fieldset className="gif-options" disabled={running}>
             <legend>폭</legend>
             {WIDTHS.map((width) => (
               <label key={width}>
                 <input type="radio" name="width" checked={settings.width === width} onChange={() => setSettings((s) => ({ ...s, width }))} />
-                {width ? `${width}px` : `원본 (${number(info.width)}px)`}
+                {width ? `${width}px` : `원본 (${number(frameBox.width)}px)`}
               </label>
             ))}
           </fieldset>
@@ -399,6 +504,15 @@ export default function App() {
               <label key={rate}>
                 <input type="radio" name="rate" checked={settings.rate === rate} onChange={() => setSettings((s) => ({ ...s, rate }))} />
                 {rate}장
+              </label>
+            ))}
+          </fieldset>
+          <fieldset className="gif-options" disabled={running}>
+            <legend>배속</legend>
+            {SPEEDS.map((speed) => (
+              <label key={speed}>
+                <input type="radio" name="speed" checked={settings.speed === speed} onChange={() => setSettings((s) => ({ ...s, speed }))} />
+                {speed}배
               </label>
             ))}
           </fieldset>
@@ -421,7 +535,8 @@ export default function App() {
           </p>
 
           <p className="gif-info" data-frames={frames}>
-            {length.toFixed(1)}초 · {number(frames)}장 · {number(size.width)}×{number(size.height)}px
+            {length.toFixed(1)}초{settings.speed !== 1 && ` → ${(length / settings.speed).toFixed(1)}초(${settings.speed}배)`} · {number(frames)}장 · {number(size.width)}×
+            {number(size.height)}px
           </p>
           {problem && <p className="gif-notice">{problem}</p>}
 
@@ -493,6 +608,11 @@ export default function App() {
           </li>
           <li>소리는 담기지 않습니다. 끝나면 처음부터 계속 되풀이합니다.</li>
           <li>영상보다 크게 키우지는 않습니다. 폭 480px을 골라도 영상이 320px이면 320px로 만듭니다.</li>
+          <li>
+            "영역 고르기"를 누르고 영상 위를 끌면 화면의 그 부분만 담습니다(화면 녹화에서 창의 일부만 움짤로 만들 때). 폭은 그
+            부분을 기준으로 줄입니다. 배속을 바꾸면 같은 구간을 빠르게(2배, 4배)나 느리게(0.5배) 담습니다. 초당 장수는 그대로라
+            빠르게 하면 장수와 용량이 줄고, 느리게 하면 늘어납니다.
+          </li>
           <li>
             한 번에 {number(MAX_FRAMES)}장까지 만듭니다(초당 10장이면 1분). 만든 움짤은 저장을 눌러야 파일이 됩니다.
           </li>

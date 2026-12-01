@@ -7,6 +7,10 @@ import { zipFolder } from "./scripts/zip-folder.mjs";
 // 페이지 사진 받기 크롬 확장 프로그램. 빌드 없이 이 폴더째 설치하고, 사이트에는 ZIP으로 묶어 안내 페이지 옆에 둔다
 const PHOTO_SAVER = resolve(import.meta.dirname, "extensions/photo-saver");
 const PHOTO_SAVER_ZIP = "photo-saver/photo-saver.zip";
+// 확장 프로그램이 새 판이 나왔는지 묻는 파일 (extensions/photo-saver/update-check.js). ZIP과 같은 빌드에서 만들어 늘 같은 판을 가리킨다
+const PHOTO_SAVER_VERSION = "photo-saver/version.json";
+const photoSaverVersion = () => JSON.parse(readFileSync(resolve(PHOTO_SAVER, "manifest.json"), "utf8")).version;
+const versionFile = () => JSON.stringify({ version: photoSaverVersion() });
 
 function photoSaverZip() {
   return {
@@ -21,13 +25,20 @@ function photoSaverZip() {
       });
       // 개발 서버에서는 받을 때마다 새로 묶는다
       server.middlewares.use((req, res, next) => {
-        if (!req.url?.split("?")[0].endsWith(`/${PHOTO_SAVER_ZIP}`)) return next();
+        const path = req.url?.split("?")[0] ?? "";
+        if (path.endsWith(`/${PHOTO_SAVER_VERSION}`)) {
+          res.setHeader("Content-Type", "application/json");
+          res.end(versionFile());
+          return;
+        }
+        if (!path.endsWith(`/${PHOTO_SAVER_ZIP}`)) return next();
         res.setHeader("Content-Type", "application/zip");
         res.end(zipFolder(PHOTO_SAVER));
       });
     },
     generateBundle() {
       this.emitFile({ type: "asset", fileName: PHOTO_SAVER_ZIP, source: zipFolder(PHOTO_SAVER) });
+      this.emitFile({ type: "asset", fileName: PHOTO_SAVER_VERSION, source: versionFile() });
     },
   };
 }
@@ -38,7 +49,7 @@ export default defineConfig({
   plugins: [react(), photoSaverZip()],
   define: {
     // 안내 페이지에 적는 확장 프로그램 버전
-    __PHOTO_SAVER_VERSION__: JSON.stringify(JSON.parse(readFileSync(resolve(PHOTO_SAVER, "manifest.json"), "utf8")).version),
+    __PHOTO_SAVER_VERSION__: JSON.stringify(photoSaverVersion()),
   },
   // 다른 프로젝트가 기본 포트(5173)를 쓰고 있어 5500으로 고정한다
   server: { port: 5500, strictPort: true },

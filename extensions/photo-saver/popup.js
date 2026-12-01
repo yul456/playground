@@ -15,6 +15,7 @@ import { mountUnlock } from "./unlock.js";
 import { applyOpenIn, loadOpenIn, saveOpenIn } from "./opener.js";
 import { mountSets } from "./sets.js";
 import { mountAreas } from "./areas.js";
+import { showUpdateNote } from "./update-check.js";
 
 const STITCH_URL = "https://yul456.github.io/playground/stitch/";
 // 확장자 체크박스를 놓는 순서
@@ -577,6 +578,8 @@ function follow(id) {
   unlock?.setTab(id);
   hider?.setTab(id);
   quick?.setTab(id);
+  // 사이드바는 며칠씩 열어 둘 수 있어서, 탭을 따라갈 때도 새 판 알림을 맞춘다 (날이 바뀌었을 때만 사이트에 묻는다)
+  showUpdateNote($("updateNote"));
   scan();
 }
 
@@ -724,6 +727,8 @@ async function init() {
   // 업데이트.cmd로 파일을 바꾼 뒤 누른다 (2026-11-30 사용자 요청, 1.40.0). 창은 닫힌다
   $("reloadSelf").title += ` (지금 ${chrome.runtime.getManifest().version})`;
   $("reloadSelf").addEventListener("click", () => chrome.runtime.reload());
+  // 새 판 알림 (1.41.0): 사이트에는 하루에 한 번만 묻는다 (update-check.js)
+  showUpdateNote($("updateNote"));
   // 팝업에는 "사이드바로 열기", 사이드바에는 "팝업으로 돌아가기"
   $("openPanel").hidden = inPanel;
   $("openPopup").hidden = !inPanel;

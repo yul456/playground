@@ -19,7 +19,8 @@ const MODES = [
 
 // 체크한 파일들을 한꺼번에 고치는 칸. 여기서 고친 것도 저장을 누르기 전에는 파일에 적히지 않는다.
 //   hasTags: 태그를 고칠 수 있는 파일(MP3·M4A·FLAC·WAV)이 목록에 있는지
-//   count: 체크한 파일 수, tagCount: 그 가운데 태그를 고칠 수 있는 파일 수
+//   count: 체크한 파일 수, tagCount: 그 가운데 태그를 고칠 수 있는 파일 수,
+//   folderCount: 이름을 바꿀 수 있는 폴더 수 (있으면 찾아 바꾸기에서 "폴더 이름"을 고를 수 있다. 체크한 파일이 든 폴더에 적용한다)
 //   numbering: { start, digits }, onNumbering: 번호 설정을 바꿀 때
 //   example(target, pattern): 첫 파일에 적용하면 어떻게 되는지 보여 줄 글
 //   artMax·onArtMax: 넣을 그림을 줄일 크기(0이면 그대로), suggestArtist·suggestAlbum: 앨범 아트를 찾을 때 미리 채울 검색어,
@@ -40,6 +41,7 @@ export default function Batch({
   onPattern,
   onClear,
   onPicture,
+  folderCount = 0,
   artMax,
   onArtMax,
   suggestArtist,
@@ -79,13 +81,17 @@ export default function Batch({
   const modes = MODES.filter((item) => hasTags || !item.tags);
   const current = modes.some((item) => item.key === mode) ? mode : "replace";
   const targets = [{ key: "name", label: "파일 이름" }, ...(hasTags ? TAG_FIELDS : [])];
-  const where = targets.some((item) => item.key === target) ? target : "name";
+  // 찾아 바꾸기에서는 폴더 이름도 고를 수 있다 (2026-12-01)
+  const replaceTargets = folderCount ? [...targets, { key: "folder", label: "폴더 이름" }] : targets;
+  const where = (current === "replace" ? replaceTargets : targets).some((item) => item.key === target) ? target : "name";
   const tokens = [NAME_KEY, NUMBER_KEY, ...(hasTags ? TAG_FIELDS.map((field) => field.label) : [])];
-  const reach = where === "name" ? count : tagCount;
+  const reach = where === "folder" ? folderCount : where === "name" ? count : tagCount;
+  // 파일·폴더 이름에 넣을 글인지
+  const nameLike = where === "name" || where === "folder";
 
   // 파일 이름에 들어갈 글(바꿀 글자, 틀)에는 이름에 쓸 수 없는 글자가 입력되지 않게 한다. 태그에 넣을 글은 그대로 둔다
   const typed = (set) => (event) => {
-    if (where !== "name") {
+    if (!nameLike) {
       set(event.target.value);
       return;
     }
@@ -97,7 +103,7 @@ export default function Batch({
   const chooseTarget = (next) => {
     setTarget(next);
     setBlocked("");
-    if (next === "name") {
+    if (next === "name" || next === "folder") {
       setTo(cleanName(to).text);
       setPattern(cleanName(pattern).text);
     }
@@ -150,7 +156,7 @@ export default function Batch({
           <label>
             어디에서
             <select value={where} disabled={disabled} onChange={(event) => chooseTarget(event.target.value)}>
-              {targets.map((item) => (
+              {replaceTargets.map((item) => (
                 <option key={item.key} value={item.key}>
                   {item.label}
                 </option>

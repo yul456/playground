@@ -90,3 +90,8 @@ p.cr-notice { margin: 10px 0 0; }
   .cr-loupe-box { position: static; }
   .cr-loupe { width: 100%; height: 200px; }
 }
+
+/* 결과 줄의 "보기" (저장한 사진을 새 탭에서 연다) */
+.cr-view { flex: none; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.82rem; text-decoration: underline; cursor: pointer; }
+/* 한 사진에서 여러 곳을 자를 때의 곳 단추 */
+.cr-regions { margin-top: 8px; }

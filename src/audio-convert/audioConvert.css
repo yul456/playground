@@ -2,6 +2,8 @@
 button:disabled { opacity: 0.5; cursor: default; }
 
 .au-muted { color: var(--muted); }
+/* 파일·폴더를 끌어 화면 위에 올려 두었을 때 */
+.au-page.dragging { outline: 3px dashed var(--accent); outline-offset: -8px; border-radius: 16px; }
 
 /* 고르기 칸 */
 .au-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 12px; padding: 0; border: 0; }

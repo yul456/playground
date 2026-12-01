@@ -337,3 +337,19 @@ export function frameTimes(start, end, fps, limit = Infinity) {
   for (let n = 0; n < limit && start + n / fps < end - 1e-6; n++) times.push(start + n / fps);
   return times;
 }
+
+// 화면의 일부만 담을 때의 네모를 영상 안에 맞춘다 (2026-12-01). box: { left, top, width, height } (영상 화소, 소수여도 된다).
+// 결과: 정수로 맞춘 네모 · 영상 전체와 같으면 null(화면 전체) · 너무 작으면(가로나 세로가 MIN_REGION 미만) undefined(끌지 않고 누른 것이라 고르지 않는다)
+export const MIN_REGION = 16;
+export function fitRegion(box, videoWidth, videoHeight) {
+  if (!box) return undefined;
+  const left = Math.max(0, Math.min(videoWidth, Math.round(box.left)));
+  const top = Math.max(0, Math.min(videoHeight, Math.round(box.top)));
+  const right = Math.max(0, Math.min(videoWidth, Math.round(box.left + box.width)));
+  const bottom = Math.max(0, Math.min(videoHeight, Math.round(box.top + box.height)));
+  const width = right - left;
+  const height = bottom - top;
+  if (width < MIN_REGION || height < MIN_REGION) return undefined;
+  if (width === videoWidth && height === videoHeight) return null;
+  return { left, top, width, height };
+}

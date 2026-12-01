@@ -167,3 +167,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .json-notes h2 { margin: 24px 0 8px; color: var(--text); font-size: 1rem; }
 .json-notes ul { margin: 0; padding-left: 1.2em; }
 .json-notes li { margin-bottom: 4px; }
+
+/* 파일을 끌어 화면 위에 올려 두었을 때, 놓은 파일을 읽지 못했을 때 */
+.json-page.dragging { outline: 3px dashed var(--accent); outline-offset: -8px; border-radius: 16px; }
+.json-dropnote { margin: 8px 0 0; color: #d97706; }

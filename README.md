@@ -65,6 +65,7 @@ video-frames/index.html 영상 장면 뽑기 입구
 gif/index.html          움짤 만들기 입구
 screen-record/index.html 화면 녹화 입구
 photo-saver/index.html  페이지 도우미(크롬 확장 프로그램) 안내 페이지 입구. 빌드하면 옆에 photo-saver.zip이 생긴다
+                        (확장 프로그램이 새 판을 알아보는 version.json도 함께 생긴다)
 audio-cut/index.html    오디오 자르기 입구
 audio-convert/index.html 오디오 형식 바꾸기 입구
 rename/index.html       파일 이름 바꾸기 입구
@@ -77,8 +78,10 @@ src/
                         고른 폴더에 저장하는 saveToFolder.js, download.js, format.js, fileNames.js,
                         그림 머리와 JPG 크기 한계 imageInfo.js, 긴 그림을 나눌 줄 찾기 rowCuts.js, JPG 품질 jpgQuality.js,
                         만든 그림에 넣는 표시 resultMark.js,
-                        고른 폴더 읽기 folderScan.js, 오디오 태그 보이기·견주기 audioTags.js, 깨진 한글 고치기 textRepair.js)
-  home/                 첫 화면. FEATURES 배열에 기능 카드를 둔다
+                        고른 폴더 읽기 folderScan.js, 오디오 태그 보이기·견주기 audioTags.js, 깨진 한글 고치기 textRepair.js,
+                        폴더 고르기와 저장 권한 folderAccess.js, 끌어다 놓은 폴더·파일 받기 dropItems.js·useFileDrop.js,
+                        지난번 폴더 다시 열기 lastFolder.js, 저장한 그림을 새 탭에서 보기 viewFile.js)
+  home/                 첫 화면. FEATURES 배열에 기능 카드를 두고 GROUPS의 묶음별로 보인다
   weather/              날씨 기능
   ladder/               사다리 타기
   wheel/                돌림판
@@ -167,7 +170,7 @@ vite.config.js          기준 경로(/playground/), 포트, 기능 페이지 �
 1. `새기능/index.html`을 만든다 (`weather/index.html`을 복사해 script 경로만 `/src/새기능/main.jsx`로 바꾼다).
 2. `src/새기능/main.jsx`, `App.jsx`를 만든다. `main.jsx`에서 `../shared/base.css`를 불러온다.
 3. `vite.config.js`의 `input`에 `새기능: resolve(import.meta.dirname, "새기능/index.html")`을 추가한다.
-4. `src/home/App.jsx`의 `FEATURES`에 `{ path: "새기능/", ... }`을 추가한다.
+4. `src/home/App.jsx`의 `FEATURES`에 `{ path: "새기능/", group: "묶음", ... }`을 추가한다. 묶음은 같은 파일의 `GROUPS` 가운데 하나다(첫 화면이 묶음별로 보인다).
 5. 위 "구조" 표에 기능과 패키지를 적는다.
 
 ## 배포

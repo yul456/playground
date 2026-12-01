@@ -5,14 +5,17 @@ import Batch, { NAME_KEY, NUMBER_KEY } from "./Batch.jsx";
 import { googleUrl, readPick, REGIONS, releaseTags, searchUrl, sourceName, tell } from "./covers.js";
 import { canRename, loadTags, renameFiles, saveTags } from "./disk.js";
 import { isImageName, kindOf, scanFolder } from "./folder.js";
+import { folderProblem, renameFolder } from "./folderMove.js";
 import { TAG_FORMAT_NAMES, tagFormat } from "./formats.js";
-import { fillPattern, nameProblem, padNumber, patternKeys, planRenames, replaceText, safePart, splitName, tidyBase, trackNumber } from "./names.js";
+import { cleanName, fillPattern, nameProblem, padNumber, patternKeys, planRenames, replaceText, safePart, splitName, tidyBase, trackNumber } from "./names.js";
 import { fetchPicture, isCopiedBitmap, PICTURE_SIZES, preparePicture } from "./picture.js";
-import { draggingFiles, FileRow, pictureInfo } from "./Rows.jsx";
+import { draggingFiles, FileRow, pictureInfo, typedName } from "./Rows.jsx";
 import { sortRows } from "./sort.js";
 import { clearThumbs, pauseThumbs, resumeThumbs } from "./Thumb.jsx";
 import { TAG_FIELDS } from "./tags.js";
-import { canPickFolder } from "../shared/folderAccess.js";
+import { askToWrite, canPickFolder, canWriteNow, reopenFolder } from "../shared/folderAccess.js";
+import { readDrop } from "../shared/dropItems.js";
+import { forgetFolder, recallFolder, rememberFolder } from "../shared/lastFolder.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.rename.v1";
@@ -132,9 +135,18 @@ const TAG_LABELS = new Set(TAG_FIELDS.map((field) => field.label));
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings);
-  // 고른 폴더: { name, dir, folders: [{ path, dir, others }] } (folder.js scanFolder)
+  // 고른 폴더: { name, dir, folders: [{ path, dir, others }] } (folder.js scanFolder).
+  // askWrite: 끌어다 놓은 폴더라 아직 고칠 권한이 없다 (저장을 누를 때 브라우저가 묻는다)
   const [source, setSource] = useState(null);
   const [rows, setRows] = useState([]);
+  // 고친 폴더 이름 { [source.folders의 번호]: 새 이름 } (2026-12-01. 저장할 때 folderMove.js로 바꾼다)
+  const [folderNames, setFolderNames] = useState({});
+  const folderNamesRef = useRef(folderNames);
+  folderNamesRef.current = folderNames;
+  // 지난번에 고른 폴더 (shared/lastFolder.js). 있으면 "다시 열기" 단추를 보인다
+  const [lastDir, setLastDir] = useState(null);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const [status, setStatus] = useState("idle"); // idle · scanning · ready · saving
   const [view, setView] = useState("all"); // all · audio
   // 표의 정렬 기준: { key: "name" 파일 이름 · "picture" 앨범 아트가 있는지 · 태그 칸의 이름, descending: 거꾸로인지 }.
@@ -164,6 +176,7 @@ export default function App() {
   const savingRef = useRef(null);
   // 태그 읽기를 그만두게 하는 번호 (폴더를 새로 읽으면 올린다)
   const readRun = useRef(0);
+  const tagReadsRef = useRef(Promise.resolve());
   // 넣을 그림을 미리 보려고 만든 주소들. 폴더를 새로 읽을 때 푼다
   const pictureUrls = useRef(new Set());
   const allRef = useRef(null);
@@ -196,7 +209,23 @@ export default function App() {
     }
     return out;
   }, [rows]);
-  const pending = counts.names + counts.tags;
+  // 고친 폴더 이름과 그 가운데 바꿀 수 없는 것 (번호 → 까닭)
+  const folderEdits = Object.keys(folderNames).map(Number);
+  const folderIssues = useMemo(() => {
+    const found = new Map();
+    if (!source) return found;
+    const fileNames = (parent) => rows.filter((row) => row.folder === parent).flatMap((row) => (nameEdited(row) ? [row.name, row.edit.base + row.ext] : [row.name]));
+    for (const [index, name] of Object.entries(folderNames)) {
+      const problem = folderProblem(source.folders, Number(index), name, folderNames, fileNames, (text) => nameProblem(text));
+      if (problem) found.set(Number(index), problem);
+    }
+    return found;
+  }, [folderNames, rows, source]);
+  const pending = counts.names + counts.tags + folderEdits.length;
+
+  useEffect(() => {
+    recallFolder("rename").then(setLastDir);
+  }, []);
 
   // 머리글을 누르면 그 칸으로 정렬한다. 같은 칸을 다시 누르면 거꾸로 정렬한다.
   // 줄의 순서 자체를 바꾸므로 틀로 채우기의 번호도 이 순서대로 매겨진다
@@ -243,18 +272,54 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [pending, saving]);
 
-  // 그림 파일을 칸 밖에 떨어뜨려도 브라우저가 그 그림을 열어 이 화면을 떠나지 않게 한다
+  // 그림 파일을 칸 밖에 떨어뜨려도 브라우저가 그 그림을 열어 이 화면을 떠나지 않게 한다.
+  // 폴더 하나를 놓으면 그 폴더를 연다 (2026-12-01. "폴더 고르기"와 같다. 그림 파일은 그림 칸이 받는다)
+  const pendingRef = useRef(0);
+  pendingRef.current = pending;
+  const dropRef = useRef(null);
+  dropRef.current = async (dataTransfer) => {
+    // 놓은 것은 이 자리에서 바로 읽어야 한다 (기다린 뒤에는 브라우저가 목록을 비운다)
+    const { dirs, files, lost } = await readDrop(dataTransfer);
+    if (!dirs.length && !lost) return;
+    if (busyRef.current) return;
+    if (dirs.length !== 1 || lost || files.length) {
+      setNotice(
+        lost
+          ? `이 폴더는 끌어다 놓아 열지 못했습니다. 브라우저가 막는 폴더(바탕화면·문서·다운로드 폴더 자체 등)일 수 있습니다. "폴더 고르기"를 눌러 주세요.`
+          : "폴더는 하나만 놓아 주세요. 여러 폴더를 한꺼번에 하려면 그 폴더들이 들어 있는 폴더를 놓으세요.",
+      );
+      return;
+    }
+    if (pendingRef.current) {
+      setNotice("고친 것을 저장하거나 취소한 뒤에 다른 폴더를 열 수 있습니다.");
+      return;
+    }
+    // 놓은 폴더는 읽을 수만 있다. 고칠 권한은 저장을 누를 때 브라우저가 묻는다
+    const writable = await canWriteNow(dirs[0]);
+    await openFolder(dirs[0], settingsRef.current.subfolders, !writable);
+    remember(dirs[0]);
+  };
   useEffect(() => {
     const guard = (event) => {
       if (draggingFiles(event)) event.preventDefault();
     };
+    const drop = (event) => {
+      guard(event);
+      if (draggingFiles(event)) dropRef.current(event.dataTransfer);
+    };
     window.addEventListener("dragover", guard);
-    window.addEventListener("drop", guard);
+    window.addEventListener("drop", drop);
     return () => {
       window.removeEventListener("dragover", guard);
-      window.removeEventListener("drop", guard);
+      window.removeEventListener("drop", drop);
     };
   }, []);
+
+  // 고른(끌어다 놓은) 폴더를 다음에 다시 열 수 있게 기억한다
+  function remember(dir) {
+    rememberFolder("rename", dir);
+    setLastDir(dir);
+  }
 
   const updateRow = useCallback((id, change) => setRows((list) => list.map((row) => (row.id === id ? change(row) : row))), []);
 
@@ -559,16 +624,19 @@ export default function App() {
         timer ??= setTimeout(flush, 150);
       }
     };
-    for (let i = 0; i < READERS; i++) worker();
+    // 다 읽으면 풀리는 약속. 폴더 이름을 바꾸기 전에 이것을 기다린다 (save)
+    tagReadsRef.current = Promise.all(Array.from({ length: READERS }, worker));
   }
 
-  async function openFolder(dir, deep = settings.subfolders) {
+  // askWrite: 끌어다 놓은 폴더라 고칠 권한을 저장할 때 물어야 하는지 (같은 폴더를 다시 읽을 때는 그대로 둔다)
+  async function openFolder(dir, deep = settings.subfolders, askWrite = sourceRef.current?.dir === dir && Boolean(sourceRef.current.askWrite)) {
     setStatus("scanning");
     setNotice("");
     setBatchNote("");
     setSummary("");
     setLastSave(null);
     setConfirming(false);
+    setFolderNames({});
     readRun.current++;
     stopSearch();
     for (const url of pictureUrls.current) URL.revokeObjectURL(url);
@@ -599,7 +667,7 @@ export default function App() {
           });
         }
       });
-      setSource({ name: scan.name, dir, folders: scan.folders.map((folder) => ({ path: folder.path, dir: folder.dir, others: folder.others })) });
+      setSource({ name: scan.name, dir, askWrite, folders: scan.folders.map((folder) => ({ path: folder.path, dir: folder.dir, others: folder.others })) });
       setRows(list);
       setSort({ key: "name", descending: false });
       resortRef.current = false;
@@ -631,14 +699,72 @@ export default function App() {
       setNotice(blocked ? "이 브라우저는 폴더의 파일을 고치지 못하게 되어 있습니다(회사 PC 정책 등)." : `폴더를 열지 못했습니다. ${error.message}`);
       return;
     }
-    await openFolder(dir);
+    await openFolder(dir, settings.subfolders, false);
+    remember(dir);
+  }
+
+  // 지난번에 고른 폴더를 다시 연다. 브라우저가 그 폴더의 파일을 고쳐도 되는지 한 번 물을 수 있다
+  async function reopenLast() {
+    setNotice("");
+    const opened = await reopenFolder(lastDir);
+    if (opened.gone) {
+      setNotice(`"${lastDir.name}" 폴더를 찾지 못했습니다. 옮겼거나 이름을 바꿨으면 "폴더 고르기"로 다시 골라 주세요.`);
+      forgetFolder("rename");
+      setLastDir(null);
+      return;
+    }
+    if (opened.denied || !opened.writable) {
+      setNotice(`"${lastDir.name}" 폴더의 파일을 고치는 것을 허용하지 않아 열지 못했습니다.`);
+      return;
+    }
+    await openFolder(opened.dir, settings.subfolders, false);
+  }
+
+  // ---- 폴더 이름 (2026-12-01) ----
+  // 폴더 이름 칸에 친 글. 파일 이름처럼 쓸 수 없는 글자는 입력되지 않게 한다. 원래 이름으로 돌아가면 고친 것에서 뺀다
+  function typeFolderName(index, input) {
+    const { text, removed } = typedName(input);
+    setFolderName(index, text);
+    setBatchNote(removed ? `폴더 이름에 쓸 수 없는 글자(${removed})는 넣지 않았습니다.` : "");
+  }
+  function setFolderName(index, name) {
+    setFolderNames((current) => {
+      const next = { ...current };
+      if (name === source.folders[index].path.at(-1)) delete next[index];
+      else next[index] = name;
+      return next;
+    });
+    setSummary("");
   }
 
   // ---- 한꺼번에 고치기 (체크했고 지금 보이는 줄에만) ----
   const targetIds = () => new Set(rowsRef.current.filter((row) => row.checked && (view === "all" || row.kind !== "file")).map((row) => row.id));
   const labelOf = (target) => (target === "name" ? "이름" : TAG_FIELDS.find((field) => field.key === target).label);
 
+  // 체크한 파일이 든 폴더 가운데 이름을 바꿀 수 있는 것 (고른 폴더 자체는 바꿀 수 없다)
+  const targetFolders = () => {
+    const ids = targetIds();
+    return [...new Set(rowsRef.current.filter((row) => ids.has(row.id)).map((row) => row.folder))].filter((index) => source.folders[index].path.length > 0);
+  };
+
   function applyReplace({ target, find, to, ignoreCase }) {
+    if (target === "folder") {
+      // 폴더 이름: 체크한 파일이 든 폴더의 이름에서 찾아 바꾼다
+      let count = 0;
+      const next = { ...folderNamesRef.current };
+      for (const index of targetFolders()) {
+        const original = source.folders[index].path.at(-1);
+        const now = next[index] ?? original;
+        const name = cleanName(replaceText(now, find, to, { ignoreCase })).text;
+        if (name === now) continue;
+        count++;
+        if (name === original) delete next[index];
+        else next[index] = name;
+      }
+      if (count) setFolderNames(next);
+      setBatchNote(count ? `폴더 ${number(count)}개의 이름을 고쳤습니다. 저장을 눌러야 바뀝니다.` : `"${find}"이(가) 든 폴더 이름이 없습니다.`);
+      return;
+    }
     const ids = targetIds();
     const count = changeRows((row) => {
       if (!ids.has(row.id)) return row;
@@ -743,6 +869,7 @@ export default function App() {
 
   function discard() {
     changeRows((row) => (Object.keys(row.edit).length || row.result || row.hint ? { ...row, edit: {}, result: null, hint: "" } : row));
+    setFolderNames({});
     setConfirming(false);
     setBatchNote("");
   }
@@ -774,6 +901,14 @@ export default function App() {
   // ---- 저장: 태그를 먼저 적고 이름을 바꾼다 ----
   async function save() {
     setConfirming(false);
+    // 끌어다 놓은 폴더: 이 폴더의 파일을 고쳐도 되는지 브라우저가 묻는다. 버튼을 누른 바로 그때만 물을 수 있어서 맨 먼저 한다
+    if (source.askWrite) {
+      if (!(await askToWrite(source.dir))) {
+        setNotice("이 폴더의 파일을 고치는 것을 허용하지 않아 저장하지 못했습니다.");
+        return;
+      }
+      setSource((current) => ({ ...current, askWrite: false }));
+    }
     setStatus("saving");
     setSummary("");
     setNotice("");
@@ -866,17 +1001,57 @@ export default function App() {
       }
     }
 
+    // 폴더 이름: 파일을 다 고친 뒤에, 깊은 폴더부터 바꾼다 (위 폴더를 먼저 바꾸면 안의 폴더를 찾지 못한다).
+    // 새 폴더를 만들어 파일을 옮기는 일이라(folderMove.js) 파일 핸들이 모두 달라진다. 그래서 하나라도 바꿨으면 폴더를 다시 읽는다.
+    // 다시 읽으면 표가 새로 만들어져 저장하지 못한 줄의 까닭과 아직 저장하지 않은 고침이 지워진다. 그래서 폴더 이름은
+    // 나머지가 깨끗이 끝났을 때만 바꾼다: 저장하지 못한 것, 문제가 있어 미뤄 둔 이름, 멈춤이 하나도 없어야 한다 (2026-12-01 검토에서 찾음)
+    const folderWork = canRename()
+      ? Object.entries(folderNamesRef.current)
+          .map(([index, name]) => ({ index: Number(index), name, folder: source.folders[Number(index)] }))
+          .sort((a, b) => b.folder.path.length - a.folder.path.length)
+      : [];
+    const held = folderWork.length > 0 && (tally.failed > 0 || blocked.size > 0 || folderIssues.size > 0 || stopped());
+    const folderFails = [];
+    let foldersDone = 0;
+    let reread = false;
+    if (folderWork.length && !held) {
+      // 이 화면이 태그를 읽고 있는 파일을 옮기려다 막히지 않게, 태그를 다 읽은 뒤에 옮긴다
+      setProgress({ done, total, text: "폴더 이름을 바꾸기 전에 태그를 마저 읽는 중" });
+      await tagReadsRef.current;
+    }
+    for (const work of held ? [] : folderWork) {
+      if (stopped()) break;
+      const from = work.folder.path.at(-1);
+      const parentPath = work.folder.path.slice(0, -1).join("/");
+      const parent = source.folders.find((each) => each.path.join("/") === parentPath);
+      setProgress({ done, total, text: `폴더 이름 바꾸는 중: ${from}` });
+      const result = await renameFolder(parent.dir, from, work.name, { stopped });
+      if (result.ok) foldersDone++;
+      else folderFails.push(`"${work.folder.path.join(" / ")}" 폴더(바꾸려던 이름 "${work.name}"): ${result.text}`);
+      // 되돌리지 못해 파일이 두 폴더에 나뉘었으면 표가 디스크와 달라졌으니 다시 읽는다
+      if (result.ok || result.split) reread = true;
+    }
+
     const parts = [];
     if (tally.tags) parts.push(`태그 ${number(tally.tags)}개 파일`);
     if (tally.names) parts.push(`이름 ${number(tally.names)}개`);
+    if (foldersDone) parts.push(`폴더 이름 ${number(foldersDone)}개`);
     let text = parts.length ? `${parts.join(", ")}을(를) 저장했습니다.` : "저장한 것이 없습니다.";
     if (tally.failed) text += ` ${number(tally.failed)}개는 저장하지 못했습니다. 줄마다 까닭이 적혀 있습니다.`;
+    if (held) text += " 폴더 이름은 아직 바꾸지 않았습니다. 저장하지 못한 것과 이름 문제를 먼저 풀고 다시 저장해 주세요.";
+    if (folderFails.length) text += ` 바꾸지 못한 폴더: ${folderFails.join(" ")}`;
     if (stopRef.current) text += " 멈췄습니다.";
-    if (!canRename() && snapshot.some(nameEdited)) text += " 이 브라우저는 파일 이름을 바꾸지 못합니다 (최신 크롬·엣지에서 됩니다).";
-    setSummary(text);
-    setLastSave(undo.names.size || undo.tags.size ? undo : null);
+    if (!canRename() && (snapshot.some(nameEdited) || folderEdits.length)) text += " 이 브라우저는 파일 이름을 바꾸지 못합니다 (최신 크롬·엣지에서 됩니다).";
     setProgress(null);
     resumeThumbs();
+    if (reread) {
+      // 폴더를 다시 읽는다 (표가 새로 만들어져 "방금 저장한 것 되돌리기"는 나오지 않는다)
+      await openFolder(source.dir, settingsRef.current.subfolders, false);
+      setSummary(`${text} 폴더를 다시 읽었습니다.`);
+      return;
+    }
+    setSummary(text);
+    setLastSave(undo.names.size || undo.tags.size ? undo : null);
     setStatus("ready");
   }
 
@@ -889,8 +1064,16 @@ export default function App() {
   const listed = Boolean(source) && status !== "scanning" && rows.length > 0;
   const shown = visible.slice(0, limit);
   const folderCount = new Set(visible.map((row) => row.folder)).size;
-  const problemCount = issues.size;
-  const pendingText = [counts.names && `이름 ${number(counts.names)}개`, counts.tags && `태그 ${number(counts.tags)}개 파일`].filter(Boolean).join(" · ");
+  const problemCount = issues.size + folderIssues.size;
+  const pendingText = [
+    counts.names && `이름 ${number(counts.names)}개`,
+    counts.tags && `태그 ${number(counts.tags)}개 파일`,
+    folderEdits.length && `폴더 이름 ${number(folderEdits.length)}개`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // 이름을 바꿀 수 있는 폴더(고른 폴더 안의 폴더)가 목록에 있는지
+  const renamableFolders = source ? new Set(visible.map((row) => row.folder)).size - (visible.some((row) => source.folders[row.folder].path.length === 0) ? 1 : 0) : 0;
   let lastFolder = -1;
 
   return (
@@ -910,6 +1093,11 @@ export default function App() {
             <button type="button" onClick={pickFolder} disabled={busy}>
               {source ? "다른 폴더 고르기" : "폴더 고르기"}
             </button>
+            {lastDir && !source && (
+              <button type="button" className="secondary" onClick={reopenLast} disabled={busy} title="지난번에 고른 폴더를 다시 엽니다">
+                "{lastDir.name}" 다시 열기
+              </button>
+            )}
             {source && (
               <button
                 type="button"
@@ -961,6 +1149,7 @@ export default function App() {
             onPattern={applyPattern}
             onClear={applyClear}
             onPicture={applyPicture}
+            folderCount={canRename() ? renamableFolders : 0}
             artMax={settings.artMax}
             onArtMax={(artMax) => setSettings((current) => ({ ...current, artMax }))}
             region={settings.coverRegion}
@@ -1065,9 +1254,11 @@ export default function App() {
                 </thead>
                 <tbody>
                   {shown.map((row) => {
-                    const head = row.folder !== lastFolder && folderCount > 1;
-                    lastFolder = row.folder;
                     const folder = source.folders[row.folder];
+                    // 폴더가 여럿이거나, 하나뿐이어도 고른 폴더 안의 폴더면(이름을 바꿀 수 있다) 폴더 줄을 보인다
+                    const head = row.folder !== lastFolder && (folderCount > 1 || folder.path.length > 0);
+                    lastFolder = row.folder;
+                    const folderEdited = folderNames[row.folder] !== undefined;
                     const inFolder = head ? visible.filter((item) => item.folder === row.folder) : [];
                     const on = inFolder.filter((item) => item.checked).length;
                     return [
@@ -1086,8 +1277,28 @@ export default function App() {
                             />
                           </td>
                           <td colSpan={showTags ? TAG_FIELDS.length + 2 : 1}>
-                            {folder.path.length ? folder.path.join(" / ") : `${source.name} (고른 폴더)`}
+                            {folder.path.length && canRename() ? (
+                              <span className="rn-folder-name">
+                                {folder.path.length > 1 && <span className="rn-muted">{folder.path.slice(0, -1).join(" / ")} / </span>}
+                                <input
+                                  type="text"
+                                  className={[folderEdited && "changed", folderIssues.has(row.folder) && "bad"].filter(Boolean).join(" ") || undefined}
+                                  value={folderNames[row.folder] ?? folder.path.at(-1)}
+                                  maxLength={255}
+                                  spellCheck={false}
+                                  disabled={busy}
+                                  aria-label={`${folder.path.join(" / ")} 폴더 이름`}
+                                  title="폴더 이름을 고칩니다. 저장을 눌러야 바뀝니다"
+                                  onChange={(event) => typeFolderName(row.folder, event.target)}
+                                />
+                              </span>
+                            ) : folder.path.length ? (
+                              folder.path.join(" / ")
+                            ) : (
+                              `${source.name} (고른 폴더)`
+                            )}
                             <span className="rn-muted"> · {number(inFolder.length)}개</span>
+                            {folderIssues.has(row.folder) && <span className="rn-error"> · {folderIssues.get(row.folder)}</span>}
                           </td>
                         </tr>
                       ),
@@ -1120,6 +1331,11 @@ export default function App() {
                     원본 파일을 바로 고칩니다: {pendingText}.
                     {counts.pictures > 0 && " 앨범 아트를 바꾸거나 지운 것은 되돌릴 수 없습니다."}
                     {problemCount > 0 && ` 이름에 문제가 있는 ${number(problemCount)}개는 이름을 바꾸지 않습니다.`}
+                    {folderEdits.length > 0 &&
+                      (problemCount > 0
+                        ? " 폴더 이름은 이름 문제가 남아 있는 동안에는 바꾸지 않습니다. 문제를 먼저 풀어 주세요."
+                        : " 폴더 이름은 새 폴더를 만들어 안의 파일을 옮기는 방식으로 바꾸고, 바꾼 뒤 폴더를 다시 읽습니다.")}
+                    {source.askWrite && " 브라우저가 이 폴더의 파일을 고쳐도 되는지 묻습니다."}
                   </p>
                   <button type="button" onClick={save}>
                     저장하기
@@ -1244,7 +1460,21 @@ export default function App() {
           </li>
           <li>바탕화면·문서·다운로드 폴더 자체는 크롬·엣지가 고르지 못하게 막습니다. 그 안의 폴더를 고르세요.</li>
           <li>"하위 폴더도 포함"을 끄면 고른 폴더 바로 안의 파일만 읽습니다. 켜면 안의 폴더까지 모두 읽어 폴더마다 묶어 보입니다.</li>
-          <li>크롬·엣지(PC)에서만 쓸 수 있습니다. 폴더 이름은 바꾸지 못합니다.</li>
+          <li>
+            폴더 이름도 바꿉니다. 폴더가 여럿이면 폴더마다 나오는 줄의 이름 칸을 고치거나, 한꺼번에 고치기의 찾아 바꾸기에서
+            "폴더 이름"을 고릅니다(체크한 파일이 든 폴더에 적용됩니다). 브라우저에는 폴더 이름을 직접 바꾸는 기능이 없어서, 새
+            이름의 폴더를 만들어 안의 파일을 하나씩 옮기고 비워진 옛 폴더를 지웁니다. 파일을 지우는 일은 없고, 옮기지 못하는
+            파일(실행 파일, 바로 가기 등)이 있으면 옮긴 것을 되돌려 놓고 그 폴더는 그대로 둡니다. 파일이 많으면 시간이 걸립니다.
+            폴더 이름은 다른 고침이 모두 저장된 뒤에 바꿉니다. 저장하지 못한 파일이나 이름 문제가 남아 있으면 폴더 이름은 그대로
+            두니, 그것부터 풀고 다시 저장하세요(폴더 이름을 바꾸면 폴더를 새로 읽어서, 남은 고침이 지워지기 때문입니다).
+            고른 폴더 자체와, 파일이 바로 들어 있지 않은 폴더(폴더 줄이 나오지 않습니다)는 바꿀 수 없습니다. 폴더 이름을 바꾼
+            저장은 "방금 저장한 것 되돌리기"가 나오지 않습니다.
+          </li>
+          <li>
+            폴더 하나를 이 화면에 끌어다 놓아 열 수 있고, 한 번 고른 폴더는 다음에 "○○ 다시 열기" 단추로 다시 엽니다. 끌어다
+            놓은 폴더는 저장을 누를 때 브라우저가 그 폴더의 파일을 고쳐도 되는지 한 번 묻습니다.
+          </li>
+          <li>크롬·엣지(PC)에서만 쓸 수 있습니다.</li>
         </ul>
       </section>
     </main>

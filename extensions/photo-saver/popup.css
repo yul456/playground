@@ -40,6 +40,8 @@ h1 { margin: 0; font-size: 15px; }
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .head-links { display: flex; gap: 12px; white-space: nowrap; }
 .head-links [hidden] { display: none; }
+/* 새 판 알림 (update-check.js) */
+.update-note { margin: 6px 0 4px; padding: 6px 10px; border-radius: 10px; background: var(--card); color: var(--warn); font-size: 12px; }
 .page { margin: 2px 0 10px; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
 
 .message { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: var(--card); }

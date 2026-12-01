@@ -2,6 +2,8 @@
 button:disabled { opacity: 0.5; cursor: default; }
 
 .st-muted { color: var(--muted); }
+/* 사진·폴더를 끌어 화면 위에 올려 두었을 때 */
+.st-page.dragging { outline: 3px dashed var(--accent); outline-offset: -8px; border-radius: 16px; }
 .st-small { font-size: 0.9rem; }
 .st-excluded,
 .st-avoided { margin: 2px 0 0; }
@@ -93,3 +95,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .st-notes h2 { margin: 24px 0 8px; color: var(--text); font-size: 1rem; }
 .st-notes ul { margin: 0; padding-left: 1.2em; }
 .st-notes li { margin-bottom: 4px; }
+
+/* 결과 줄의 "보기" (저장한 그림을 새 탭에서 연다) */
+.st-view { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }

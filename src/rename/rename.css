@@ -80,6 +80,9 @@ b.rn-error { font-size: inherit; }
 .rn-table tr.rn-folder td { padding: 8px 6px; background: var(--bg); font-weight: 600; }
 .rn-table.wide tr.rn-folder td.rn-check { background: var(--bg); }
 .rn-table tr.rn-folder td.rn-check { padding-top: 8px; vertical-align: middle; }
+/* 폴더 줄의 이름 칸 (폴더 이름 바꾸기) */
+.rn-folder-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.rn-table tr.rn-folder td .rn-folder-name input[type="text"] { width: min(420px, 60vw); font-weight: 600; border-color: var(--border); background: var(--card); }
 .rn-name-line { display: flex; align-items: center; gap: 4px; }
 .rn-name-line input { flex: 1; min-width: 0; }
 .rn-ext { color: var(--muted); white-space: nowrap; }

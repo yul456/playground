@@ -149,6 +149,19 @@ export default function App() {
     compare();
   }
 
+  // 글 파일을 칸 밖에 떨어뜨려도 브라우저가 그 파일을 열어 이 화면을 떠나지 않게 한다 (2026-12-01)
+  useEffect(() => {
+    const guard = (event) => {
+      if ([...(event.dataTransfer?.types ?? [])].includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => {
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
+    };
+  }, []);
+
   // 글 파일을 칸에 끌어다 놓으면 그 내용을 넣는다
   async function onDrop(event, ref) {
     const file = event.dataTransfer?.files?.[0];

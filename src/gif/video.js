@@ -29,9 +29,10 @@ export async function openVideo(file) {
 export const closeVideo = (video) => video?.input.dispose();
 
 // times(영상 안의 시각들, 늘어나는 순서)의 화면을 width×height로 줄여 하나씩 내준다: Uint8ClampedArray(RGBA) 또는 null(그 시각에 화면이 없음).
-// 줄이는 일은 그림 칸(canvas)이 하고, 화소는 그 칸에서 읽는다. 내준 배열은 다음 것을 받기 전까지만 쓴다
-export async function* renderFrames(video, times, width, height) {
-  const sink = new CanvasSink(video.track, { width, height, fit: "fill", poolSize: 1 });
+// 줄이는 일은 그림 칸(canvas)이 하고, 화소는 그 칸에서 읽는다. 내준 배열은 다음 것을 받기 전까지만 쓴다.
+// crop: 화면의 일부만 담을 때의 네모 { left, top, width, height } (영상의 보이는 화소 기준. 돌려 세운 뒤, 줄이기 전에 자른다)
+export async function* renderFrames(video, times, width, height, crop = null) {
+  const sink = new CanvasSink(video.track, { width, height, fit: "fill", poolSize: 1, ...(crop ? { crop } : {}) });
   for await (const wrapped of sink.canvasesAtTimestamps(times)) {
     if (!wrapped) {
       yield null;

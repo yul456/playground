@@ -47,3 +47,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .gif-notes h2 { margin: 24px 0 8px; color: var(--text); font-size: 1rem; }
 .gif-notes ul { margin: 0; padding-left: 1.2em; }
 .gif-notes li { margin-bottom: 4px; }
+
+/* 담을 영역 고르기 (2026-12-01): 영상 위의 네모 */
+.gif-stage { position: relative; margin-top: 14px; }
+.gif-stage .gif-player { margin-top: 0; }
+.gif-cropper { position: absolute; inset: 0; cursor: crosshair; touch-action: none; background: rgba(15, 23, 42, 0.25); border-radius: 10px; }
+.gif-region { position: absolute; box-sizing: border-box; border: 2px dashed #f59e0b; box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.7); pointer-events: none; }
+.gif-legend { color: var(--muted); }
+.gif-region-text { font-variant-numeric: tabular-nums; }
+.gif-region-row button { padding: 4px 10px; }

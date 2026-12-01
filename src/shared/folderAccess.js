@@ -2,6 +2,7 @@
 // - 폴더는 보기·수정을 함께 허락받는다. 쓰기를 막아 둔 브라우저(회사 PC 정책 등)면 다음부터 읽기로만 고르고, 결과는 다운로드로 받는다.
 // - 파일을 직접 고른 뒤에는 그 폴더에 쓸 권한이 없어 저장할 폴더를 한 번 묻는다. 쓰기가 막힌 것을 이미 알면 묻지 않고 바로 다운로드로 받는다.
 // 쓰기가 막혔는지(blocked)는 메뉴가 기억해 두고 넘긴다 (화면을 다시 그리는 데도 쓰여서 메뉴의 상태로 둔다)
+// - 끌어다 놓은 폴더(shared/dropItems.js)는 읽을 수만 있어서, 저장할 때 그 폴더에 써도 되는지 브라우저가 한 번 묻게 한다 (2026-12-01)
 
 export const canPickFolder = () => typeof window.showDirectoryPicker === "function";
 
@@ -37,5 +38,44 @@ export async function pickSaveFolder({ id, startIn, blocked = false }) {
   } catch (err) {
     if (err?.name === "AbortError") return { cancelled: true };
     return { download: true, blocked: isWriteBlockedError(err) };
+  }
+}
+
+// 끌어다 놓은 폴더는 읽을 수만 있다 (shared/dropItems.js). 지금 그 폴더에 저장할 수 있는지 본다 (전에 허락해 둔 폴더면 그렇다)
+export async function canWriteNow(dir) {
+  try {
+    return (await dir.queryPermission?.({ mode: "readwrite" })) === "granted";
+  } catch {
+    return false;
+  }
+}
+
+// 끌어다 놓은 폴더에 저장해도 되는지 브라우저가 사용자에게 묻게 한다. 버튼을 누른 바로 그때만 물을 수 있다.
+// 결과: 저장할 수 있으면 true. 허락하지 않았거나 쓰기를 막아 둔 브라우저면 false (결과는 다운로드로 받는다)
+export async function askToWrite(dir) {
+  try {
+    return (await dir.requestPermission?.({ mode: "readwrite" })) === "granted";
+  } catch {
+    return false;
+  }
+}
+
+// 기억해 둔 폴더(shared/lastFolder.js)를 다시 연다. 버튼을 누른 바로 그때 불러야 한다 (브라우저가 그 폴더를 써도 되는지 다시 물을 수 있다).
+// 결과: { dir, writable } 열었다 (pickFolder와 같다) · { denied: true } 허용하지 않았다 · { gone: true } 폴더가 없어졌거나 읽을 수 없다
+// blocked(쓰기를 막아 둔 브라우저)면 읽기만 허락받는다
+export async function reopenFolder(handle, { blocked = false } = {}) {
+  // 그 방식(mode)으로 쓸 수 있는지. 아직 허락받지 않았으면 브라우저가 묻게 한다
+  const allowed = async (mode) => (await handle.queryPermission({ mode })) === "granted" || (await handle.requestPermission({ mode })) === "granted";
+  try {
+    const writable = !blocked && (await allowed("readwrite"));
+    // 쓰는 것을 허락받지 못했어도 읽을 수 있으면 읽기로 연다 (결과는 다운로드로 받는다).
+    // 읽기는 따로 한 번 더 청한다: 쓰기를 막아 둔 브라우저는 쓰기 청을 묻지도 않고 바로 거절하는데, 그때 함께 뜬 읽기 물음은
+    // 아직 답을 기다리는 중이다. 읽기 상태만 보고 끝내면 사용자가 답하기도 전에 "허용하지 않았다"가 된다 (2026-12-01 검토에서 찾음)
+    if (!writable && !(await allowed("read"))) return { denied: true };
+    // 폴더가 아직 있는지 본다 (지웠거나 이름을 바꿨으면 여기서 실패한다)
+    await handle.keys().next();
+    return { dir: handle, writable };
+  } catch (err) {
+    return err?.name === "NotAllowedError" || err?.name === "SecurityError" ? { denied: true } : { gone: true };
   }
 }
