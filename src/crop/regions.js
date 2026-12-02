@@ -423,7 +423,13 @@ function lineOuter(image, horizontal, b, keep, from, to, strength) {
   for (let c = end + keep; Math.abs(c - b) <= LINE_MAX && c >= 1 && c <= size - 1; c += keep) {
     if (strength(c) <= 0) continue;
     // 띠의 줄: keep이 1이면 end … c − 1, −1이면 c … end − 1
-    const [first, last] = keep > 0 ? [end, c - 1] : [c, end - 1];
+    // 띠가 네 줄 이상이면 양 끝 줄은 빼고 견준다. 선의 끝 줄은 바깥·안쪽과 섞인 흐린 줄일 때가 많다(웹툰 칸의 4px 테두리: 끝 줄이 27·8로
+    // 달라 선으로 보지 않아 바깥쪽에 붙었다. 2026-12-02 사용자가 보낸 사진)
+    let [first, last] = keep > 0 ? [end, c - 1] : [c, end - 1];
+    if (last - first >= 3) {
+      first++;
+      last--;
+    }
     const a = lineColor(image, horizontal, first, from, to);
     const z = lineColor(image, horizontal, last, from, to);
     return Math.max(...a.map((v, k) => Math.abs(v - z[k]))) <= LINE_SAME;
@@ -550,30 +556,36 @@ export function fitStraight(image, x, y) {
   const { width, height } = image;
   if (x < 0 || y < 0 || x >= width || y >= height) return null;
   let rect = { x0: 0, y0: 0, x1: width, y1: height };
+  // 흐린 경계(두세 줄에 걸쳐 바뀜)면 안쪽(dir) 끝까지 간다. 끌 때(snapEdge)와 같다. 웹툰 칸의 테두리 안쪽 흐린 줄(163)이 남았다
+  // (2026-12-02 사용자가 보낸 사진: 끌면 186, 누르면 185). 누른 곳(at)은 넘지 않는다
+  const blurIn = (horizontal, b, dir, at, from, to) => {
+    for (let k = 0; k < 3 && (dir > 0 ? b + dir <= at : b + dir > at + 1) && snapScore(image, horizontal, b + dir, from, to) > 0; k++) b += dir;
+    return b;
+  };
   for (let pass = 0; pass < 3; pass++) {
     const need = pass === 0 ? EDGE_SHARE : 0.8;
     const next = { ...rect };
     for (let b = x; b > rect.x0; b--) {
       if (straightShare(image, false, b, rect.y0, rect.y1) >= need) {
-        next.x0 = b;
+        next.x0 = blurIn(false, b, 1, x, rect.y0, rect.y1);
         break;
       }
     }
     for (let b = x + 1; b < rect.x1; b++) {
       if (straightShare(image, false, b, rect.y0, rect.y1) >= need) {
-        next.x1 = b;
+        next.x1 = blurIn(false, b, -1, x, rect.y0, rect.y1);
         break;
       }
     }
     for (let b = y; b > rect.y0; b--) {
       if (straightShare(image, true, b, rect.x0, rect.x1) >= need) {
-        next.y0 = b;
+        next.y0 = blurIn(true, b, 1, y, rect.x0, rect.x1);
         break;
       }
     }
     for (let b = y + 1; b < rect.y1; b++) {
       if (straightShare(image, true, b, rect.x0, rect.x1) >= need) {
-        next.y1 = b;
+        next.y1 = blurIn(true, b, -1, y, rect.x0, rect.x1);
         break;
       }
     }
