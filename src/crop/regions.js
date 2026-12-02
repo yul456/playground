@@ -637,6 +637,11 @@ function fitFrame(image, x, y) {
   const hw = hole.x1 - hole.x0 + 1;
   const hh = hole.y1 - hole.y0 + 1;
   if (hw < NESTED_MIN || hh < NESTED_MIN || hw * hh < bw * bh * FRAME_HOLE) return null;
+  // 고리가 선과 거기 이어진 사진이면(사진의 선과 비슷한 색이 선까지 이어진 것) 선 안쪽. 넓히기 전의 둘레로 본다
+  // (넓히면 액자 바깥의 밝은 턱이 들어와 그것을 선으로 보게 된다)
+  const ring = { top: box.y0, bottom: height - 1 - box.y1, left: box.x0, right: width - 1 - box.x1, how: "area" };
+  const inner = insideLine(image, x, y, ring, mask);
+  if (inner !== ring) return inner;
   // 둘레 밖으로 3줄 안의 직선 경계(끌 때 붙는 기준) 가운데 가장 바깥 것까지 넓힌다. 액자 바깥 두 줄의 밝은 턱은 짙은 나무를 누르면
   // 같은 색으로 들지 않는데, 가장 뚜렷한 경계에 맞추면 턱과 나무 사이(안쪽)가 골라져 테두리가 두 줄 깎였다.
   // 다만 넘는 띠 바깥의 색이 둘레 안쪽 줄의 색과 비슷하면(바탕에 그은 가는 선) 넘지 않는다. 안 그러면 벽에 그은 3px 선 안쪽의 벽을 눌렀을 때
@@ -668,6 +673,91 @@ function fitFrame(image, x, y) {
   return { top, bottom: height - bottom, left, right: width - right, how: "area" };
 }
 
+// 이어진 곳으로 찾은 네모(crop)의 가장자리가 테두리 선이면 그 선 안쪽으로 당긴다. 사진의 누른 곳 색이 테두리 선 색과 48 안이면
+// 이어진 곳이 선까지 퍼져 선의 바깥쪽 경계에 맞춰졌다(2026-12-02 사용자: 경계선 안쪽이 아니라 바깥쪽으로 잡혀 선이 들어갈 때가 있다).
+// 변마다 가장자리 줄부터 안쪽으로, 또 바로 바깥 줄부터 바깥쪽으로 고른 색(화소의 90%가 첫 줄 평균과 LINE_EVEN 안)의 띠를 잰다(LINE_MAX 줄까지).
+// 같은 색이면 두 띠를 합친 것이 그 변의 선이다(흐린 가장자리를 당겨 가장자리가 선 가운데에 올 때가 있다). 선은 네모를 한 바퀴 두르니,
+// 어느 변의 안쪽 띠를 선으로 보면 다른 변마다 같은 색(LINE_SAME 안)·같은 두께(1줄 안)의 선이 있어야 한다(선이 사진에 이어지지 않은 변은
+// 선이 네모 바로 바깥에 있다). 선 안쪽 사진이 선과 비슷한 색이면 그 변의 띠는 더 두껍게 재지니 그런 변은 하나까지 괜찮다.
+// 표의 칸에 든 글자 둘레의 여백은 변마다 두께가 달라 걸리지 않는다. 누른 곳이 선 위면 그대로 둔다.
+// ring(무늬가 있는 테두리의 이어진 곳)을 주면, 당길 변 가운데 하나에서 그 변 길이의 30% 넘게가 선 두께만큼만 이어진 곳이어야 한다.
+// 사진이 선에 이어진 것이면 사진이 밝은 곳에서는 선만 남는다. 액자의 나무는 막대 폭만큼 고르게 두꺼워 가장자리의 고른 띠를 선으로 보지 않는다
+const LINE_EVEN = 16;
+const LINE_EVEN_SHARE = 0.9;
+const LINE_ONLY = 0.3;
+function insideLine(image, x, y, crop, ring = null) {
+  const { width, height, data } = image;
+  const x0 = crop.left;
+  const x1 = width - crop.right;
+  const y0 = crop.top;
+  const y1 = height - crop.bottom;
+  if (x1 - x0 < NESTED_MIN * 2 || y1 - y0 < NESTED_MIN * 2) return crop;
+  const even = (horizontal, at, from, to, color) => {
+    let n = 0;
+    for (let k = from; k < to; k++) {
+      const i = horizontal ? (at * width + k) * 4 : (k * width + at) * 4;
+      if (near(data, i, color, LINE_EVEN)) n++;
+    }
+    return n >= (to - from) * LINE_EVEN_SHARE;
+  };
+  // at부터 dir 쪽으로 고른 띠: { color, t } (가장자리 줄이 고르지 않거나 LINE_MAX 줄을 넘거나 그림 끝까지 이어지면 null)
+  const band = (horizontal, at, dir, from, to) => {
+    const size = horizontal ? height : width;
+    if (at < 0 || at >= size) return null;
+    const color = lineColor(image, horizontal, at, from, to);
+    if (!even(horizontal, at, from, to, color)) return null;
+    let t = 1;
+    while (t <= LINE_MAX && at + dir * t >= 0 && at + dir * t < size && even(horizontal, at + dir * t, from, to, color)) t++;
+    const end = at + dir * t;
+    return t > LINE_MAX || end < 0 || end >= size ? null : { color, t };
+  };
+  // [가로줄인지, 가장자리 줄, 안쪽 방향, 줄의 시작, 끝, 자를 곳의 이름]
+  const sides = [
+    [true, y0, 1, x0, x1, "top"],
+    [true, y1 - 1, -1, x0, x1, "bottom"],
+    [false, x0, 1, y0, y1, "left"],
+    [false, x1 - 1, -1, y0, y1, "right"],
+  ].map(([horizontal, edge, dir, from, to, name]) => ({
+    horizontal, edge, dir, from, to, name,
+    inner: band(horizontal, edge, dir, from, to),
+    outer: band(horizontal, edge - dir, -dir, from, to),
+  }));
+  const same = (b, color) => b && Math.max(...b.color.map((v, c) => Math.abs(v - color[c]))) <= LINE_SAME;
+  const inT = (side, color) => (same(side.inner, color) ? side.inner.t : 0);
+  const outT = (side, color) => (same(side.outer, color) ? side.outer.t : 0);
+  // 변 길이의 몇 %가 가장자리부터 t줄 안에서 ring이 끝나는지
+  const lineOnly = ({ horizontal, edge, dir, from, to }, t) => {
+    let n = 0;
+    for (let k = from; k < to; k++) {
+      const at = (d) => (horizontal ? (edge + dir * d) * width + k : k * width + edge + dir * d);
+      if (ring[at(0)] && !ring[at(t + 1)]) n++;
+    }
+    return n / (to - from);
+  };
+  let best = null;
+  for (const ref of sides) {
+    if (!ref.inner) continue;
+    const { color } = ref.inner;
+    const T = inT(ref, color) + outT(ref, color);
+    if (best && T >= best.T) continue;
+    let thicker = 0;
+    const trim = [];
+    const fits = sides.every((side) => {
+      const tin = inT(side, color);
+      const total = tin + outT(side, color);
+      if (total && Math.abs(total - T) <= 1) return tin ? trim.push([side, tin]) : true;
+      if (tin && total > T) return ++thicker <= 1 && trim.push([side, Math.max(1, T - outT(side, color))]);
+      return false;
+    });
+    if (fits && trim.length && (!ring || trim.some(([side, t]) => lineOnly(side, t) >= LINE_ONLY))) best = { T, trim };
+  }
+  if (!best) return crop;
+  const out = { ...crop };
+  for (const [{ name }, t] of best.trim) out[name] += t;
+  if (x < out.left || x >= width - out.right || y < out.top || y >= height - out.bottom) return crop;
+  return out;
+}
+
 // 누른 곳에 맞추기. inside(Alt): 누른 선의 안쪽(fitRegion).
 // 아니면 같은 색으로 이어진 곳을 먼저 본다(이웃한 화소끼리 STEP 넘게 다르면 넘어가지 않는다). 한 가지 색으로 칠한 곳(그곳 화소의 60% 넘게가
 // 누른 색과 12 안: 테두리 그림, 표의 칸, 화면의 띠)이고 16×16보다 크고, 네 변이 모두 곧은 경계(squareSides)이면 그 둘레에 맞춘다.
@@ -684,8 +774,8 @@ export function fitAt(image, x, y, { inside = false } = {}) {
     const w = image.width - crop.left - crop.right;
     const h = image.height - crop.top - crop.bottom;
     if (flat >= FLAT_SHARE && w >= 16 && h >= 16 && count >= 64) {
-      if (square === 4) return crop;
-      flatCrop = crop;
+      if (square === 4) return insideLine(image, x, y, crop);
+      flatCrop = insideLine(image, x, y, crop);
     }
   }
   return fitFrame(image, x, y) ?? fitStraight(image, x, y) ?? flatCrop;
