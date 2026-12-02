@@ -442,10 +442,13 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
       ArrowLeft: { left: -step, right: step },
       ArrowRight: { left: step, right: -step },
     };
-    const move = moves[e.key]?.[active];
-    if (move === undefined) return;
+    if (!moves[e.key]) return;
+    // 고른 줄이 움직이지 못하는 방향이면 위아래 키는 위 줄, 좌우 키는 오른쪽 줄을 골라 움직인다
+    // (2026-12-02 사용자 요청: 오른쪽 줄을 고른 채 위아래 키를 누르면 아무 일도 없었다)
+    const side = moves[e.key][active] !== undefined ? active : e.key === "ArrowUp" || e.key === "ArrowDown" ? "top" : "right";
     e.preventDefault();
-    next[active] = Math.max(0, next[active] + move);
+    if (side !== active) onActive(side);
+    next[side] = Math.max(0, next[side] + moves[e.key][side]);
     modeRef.current = "line";
     onChange(next, "key");
   }
