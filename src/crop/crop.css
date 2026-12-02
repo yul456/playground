@@ -40,6 +40,8 @@ p.cr-notice { margin: 10px 0 0; }
 .cr-row { display: flex; flex: 1; min-width: 0; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--text); text-align: left; font-size: 0.9rem; border-radius: 0; }
 .cr-row-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .cr-name { word-break: break-all; }
+/* JPG의 저장된 품질 (2026-12-02) */
+.cr-quality { color: var(--muted); font-size: 0.82rem; font-weight: normal; white-space: nowrap; }
 .cr-own { color: #7c3aed; font-size: 0.82rem; }
 .cr-row-text > span:not(.cr-name) { font-size: 0.82rem; }
 .cr-thumb { flex: none; display: block; border-radius: 4px; background: #e2e8f0; }

@@ -5,6 +5,8 @@ import { fileSize, number } from "../shared/format.js";
 import { JPG_QUALITIES } from "../shared/jpgQuality.js";
 import { explainSaveError, saveToFolder } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
+import { jpegQualityText, jpegQualityTitle } from "../shared/jpegQuality.js";
+import { useJpegQualities } from "../shared/useJpegQualities.js";
 import { cropFile } from "./cropJobs.js";
 import Editor from "./Editor.jsx";
 import { imageSize } from "./imageMeta.js";
@@ -635,6 +637,20 @@ export default function App() {
   }
 
   const usable = photos.filter((p) => p.size);
+  // JPG의 저장된 품질 (shared/jpegQuality.js). 원본 자리에 저장한 사진은 바뀐 파일을 다시 읽는다
+  const qualityKey = (photo) => `${photo.id}${results[photo.id] ? "|saved" : ""}`;
+  const qualities = useJpegQualities(
+    photos.map((photo) => ({ key: qualityKey(photo), name: photo.name, load: photo.load })),
+    settings.showJpgQuality,
+  );
+  const qualityOf = (photo) => {
+    const info = qualities[qualityKey(photo)];
+    return info ? (
+      <span className="cr-quality" title={jpegQualityTitle(info)}>
+        {jpegQualityText(info)}
+      </span>
+    ) : null;
+  };
   const index = usable.findIndex((p) => p.id === currentId);
   const go = (step) => {
     const next = usable[index + step];
@@ -1146,6 +1162,7 @@ export default function App() {
                               {photo.size ? <Thumb load={photo.load} width={photo.size.width} height={photo.size.height} crop={cropOf(photo)} /> : <span className="cr-thumb-empty" />}
                               <span className="cr-row-text">
                                 <span className="cr-name">{photo.label}</span>
+                                {qualityOf(photo)}
                                 {photo.error && <span className="cr-error">{photo.error}</span>}
                                 {own && (together || ownCut || photo.ownMore?.length > 0) && (
                                   <span className="cr-own">
@@ -1191,6 +1208,7 @@ export default function App() {
                   ←
                 </button>
                 <strong className="cr-name">{current.label}</strong>
+                {qualityOf(current)}
                 <span className="cr-muted">
                   {number(index + 1)}/{number(usable.length)}
                 </span>
@@ -1242,6 +1260,10 @@ export default function App() {
                 <label className="cr-check" title="끌 때 테두리 선의 바깥쪽 경계에도 붙습니다. 끄면 선 안쪽 경계에만 붙어 선이 잘려 나갑니다">
                   <input type="checkbox" checked={settings.snapOuter} onChange={(e) => setSettings((s) => ({ ...s, snapOuter: e.target.checked }))} />
                   선 바깥쪽에도 붙기
+                </label>
+                <label className="cr-check" title="JPG 사진마다 어느 품질로 저장됐는지 알아봐 이름 옆에 보입니다. 원본보다 높은 품질로 저장하면 용량만 커집니다">
+                  <input type="checkbox" checked={settings.showJpgQuality} onChange={(e) => setSettings((s) => ({ ...s, showJpgQuality: e.target.checked }))} />
+                  JPG 품질 보기
                 </label>
               </div>
               <div className="cr-tools cr-regions">

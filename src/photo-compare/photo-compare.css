@@ -26,6 +26,9 @@ p.pc-error { margin: 10px 0 0; }
 /* 판과 용량 표 */
 /* position: relative는 숨긴 머리글(.pc-hidden)이 표 상자 안에 머물게 한다. 없으면 좁은 화면에서 페이지가 옆으로 넘친다 */
 .pc-table-box { position: relative; margin-top: 12px; overflow-x: auto; }
+/* JPG의 저장된 품질 보기 (2026-12-02) */
+.pc-check { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 0.9rem; }
+.pc-quality { font-weight: normal; white-space: nowrap; }
 .pc-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
 .pc-table th, .pc-table td { padding: 6px 10px; border-top: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .pc-table thead th { border-top: 0; color: var(--muted); font-weight: 500; font-size: 0.85rem; }

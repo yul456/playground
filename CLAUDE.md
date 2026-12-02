@@ -48,4 +48,5 @@ React + Vite 멀티 페이지 앱. 기능마다 `<기능>/index.html` + `src/<�
 - 끌어다 놓기(`dropItems.js`·`useFileDrop.js`, `folderAccess.js`의 `askToWrite`): `src/convert/CLAUDE.md` (사진·오디오 형식 바꾸기, 사진 세로로 붙이기, 사진 자르기, 파일 이름 바꾸기, JSON 보기, 오디오 자르기가 쓴다)
 - 원본을 옮겨 두는 폴더 이름과 겹치지 않는 이름(`fileNames.js`의 `KEEP_FOLDER`·`TRASH_FOLDER`·`inHeldFolder`·`freeName`), 바꾼 뒤 원본 옮기기(`keepOriginal.js`): `src/stitch/CLAUDE.md`의 "원본을 옮겨 둔 폴더", `src/convert/CLAUDE.md`
 - JPG·PNG 조각 읽기·색 정보(ICC) 옮기기(`jpegMeta.js`·`pngMeta.js`·`colorProfile.js`): `src/crop/CLAUDE.md`(화질과 색), `src/convert/CLAUDE.md`(JPG → JPG 품질만 바꾸기, 넓은 색 영역 사진의 색)
+- JPG 품질 알아보기(`jpegQuality.js`·`useJpegQualities.js`): `src/convert/CLAUDE.md`의 "JPG 품질 보기" (사진 형식 바꾸기·사진 자르기·사진 비교가 쓴다)
 - 저장한 그림 보기(`viewFile.js`), 지난번 폴더 다시 열기(`lastFolder.js`, `folderAccess.js`의 `reopenFolder`): `src/stitch/CLAUDE.md` (붙이기·사진 형식 바꾸기·사진 자르기가 보기를, 거기에 오디오 형식 바꾸기·파일 이름 바꾸기까지가 다시 열기를 쓴다)

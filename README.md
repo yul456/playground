@@ -83,7 +83,7 @@ src/
                         지난번 폴더 다시 열기 lastFolder.js, 저장한 그림을 새 탭에서 보기 viewFile.js,
                         바꾼 뒤 원본을 "원본" 폴더로 옮기기 keepOriginal.js,
                         JPG 조각 읽기와 색 정보(ICC) 옮기기 jpegMeta.js, PNG 조각 pngMeta.js,
-                        색 정보 읽고 넣기 colorProfile.js)
+                        색 정보 읽고 넣기 colorProfile.js, JPG 품질 알아보기 jpegQuality.js·useJpegQualities.js)
   home/                 첫 화면. FEATURES 배열에 기능 카드를 두고 GROUPS의 묶음별로 보인다
   weather/              날씨 기능
   ladder/               사다리 타기

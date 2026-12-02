@@ -18,15 +18,17 @@ export const QUALITY_IDS = JPG_QUALITIES.map(qualityId);
 // 숨겨 둘 수 있고 설정에 저장하는 판 (견줄 파일은 열 때마다 다르므로 저장하지 않는다)
 const SAVED_IDS = new Set(["base", ...QUALITY_IDS]);
 
-// 설정: { hidden: 보지 않을 판(base·q100…), mode: 보는 방법, zoom: 배율, splitMode: 긴 그림을 나누는 방법(shared/imageInfo.js) }
+// 설정: { hidden: 보지 않을 판(base·q100…), mode: 보는 방법, zoom: 배율, splitMode: 긴 그림을 나누는 방법(shared/imageInfo.js),
+//   showJpgQuality: 원본·견줄 파일이 JPG면 저장된 품질 보기 (2026-12-02 사용자 요청, 처음 값 켬) }
 export function readSettings(saved) {
   // 나누는 방법의 기본은 2026-12-02부터 최대 + 나머지 (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
-  const settings = { hidden: [], mode: MODES[0], zoom: ZOOMS[0], splitMode: "max" };
+  const settings = { hidden: [], mode: MODES[0], zoom: ZOOMS[0], splitMode: "max", showJpgQuality: true };
   if (!saved || typeof saved !== "object") return settings;
   if (Array.isArray(saved.hidden)) settings.hidden = [...new Set(saved.hidden.filter((id) => SAVED_IDS.has(id)))];
   if (MODES.includes(saved.mode)) settings.mode = saved.mode;
   if (ZOOMS.includes(saved.zoom)) settings.zoom = saved.zoom;
   if (SPLIT_MODES.includes(saved.splitMode)) settings.splitMode = saved.splitMode;
+  if (typeof saved.showJpgQuality === "boolean") settings.showJpgQuality = saved.showJpgQuality;
   return settings;
 }
 

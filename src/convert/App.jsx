@@ -6,6 +6,8 @@ import { SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.j
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
 import { explainSaveError, fileExists, removeEmptyFile, SAVE_TRIES, saveToFile, saveToFolder } from "../shared/saveToFolder.js";
 import { HUB_URL } from "../shared/site.js";
+import { jpegQualityText, jpegQualityTitle } from "../shared/jpegQuality.js";
+import { useJpegQualities } from "../shared/useJpegQualities.js";
 import {
   addFile,
   directionOf,
@@ -72,6 +74,8 @@ function loadSettings() {
     moveOriginal: true,
     // JPG로 바꿀 때 JPG도 품질만 바꿔 원본 자리에 다시 저장하기 (2026-12-02, 처음 값 끔)
     sameJpg: false,
+    // JPG마다 저장된 품질 보기 (2026-12-02 사용자 요청, 처음 값 켬)
+    showJpgQuality: true,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -82,6 +86,7 @@ function loadSettings() {
     if (SPLIT_MODES.includes(saved?.splitMode)) settings.splitMode = saved.splitMode;
     if (typeof saved?.moveOriginal === "boolean") settings.moveOriginal = saved.moveOriginal;
     if (typeof saved?.sameJpg === "boolean") settings.sameJpg = saved.sameJpg;
+    if (typeof saved?.showJpgQuality === "boolean") settings.showJpgQuality = saved.showJpgQuality;
   } catch {
     // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 기본값으로 시작한다
   }
@@ -597,6 +602,20 @@ export default function App() {
   const folders = source ? planFolders(source, direction, settings.split) : [];
   const keys = folders.map(folderKey);
   const allKeys = folders.flatMap((folder) => folder.items.map((item) => itemKey(folder, item)));
+  // JPG의 저장된 품질 (shared/jpegQuality.js). 품질만 바꿔 원본 자리에 다시 저장한 JPG는 그 자리의 새 파일을 읽는다
+  // (원본의 핸들은 "원본" 폴더로 옮겨진 파일을 가리킨다)
+  const replaced = (folder, item) => item.replace && results[itemKey(folder, item)]?.type === "done" && folder.dir;
+  const qualityKey = (folder, item) => `${itemKey(folder, item)}${replaced(folder, item) ? "|done" : ""}`;
+  const loadFor = (folder, item) => () =>
+    replaced(folder, item)
+      ? folder.dir.getFileHandle(item.name).then((handle) => handle.getFile())
+      : item.source.file
+        ? Promise.resolve(item.source.file)
+        : item.source.handle.getFile();
+  const qualities = useJpegQualities(
+    folders.flatMap((folder) => folder.items.map((item) => ({ key: qualityKey(folder, item), name: item.name, load: loadFor(folder, item) }))),
+    settings.showJpgQuality,
+  );
   const fileCount = allKeys.length;
   // 체크해 둔 파일
   const chosen = folders.flatMap((folder) => folder.items.filter((item) => !off.has(itemKey(folder, item))));
@@ -854,6 +873,7 @@ export default function App() {
                           const result = results[key];
                           const current = running && progress?.key === key;
                           const checked = !off.has(key);
+                          const quality = qualities[qualityKey(folder, item)];
                           return (
                             <li key={item.name} className={[current && "current", !checked && "off"].filter(Boolean).join(" ") || undefined}>
                               <div className="cv-out">
@@ -862,6 +882,11 @@ export default function App() {
                                   <span className="cv-name">
                                     {item.name} → {partRange(result?.names ?? item.outs)}
                                   </span>
+                                  {quality && (
+                                    <span className="cv-quality" title={jpegQualityTitle(quality)}>
+                                      {jpegQualityText(quality)}
+                                    </span>
+                                  )}
                                 </label>
                                 {current ? (
                                   <span>{progress.text}</span>
@@ -910,6 +935,10 @@ export default function App() {
               바꾼 뒤 원본은 그 폴더 안의 "원본" 폴더로 옮기기
             </label>
           )}
+          <label className="cv-check" title="JPG 파일마다 어느 품질로 저장됐는지 알아봐 이름 옆에 보입니다. 원본보다 높은 품질로 다시 저장하면 용량만 커집니다">
+            <input type="checkbox" checked={settings.showJpgQuality} onChange={(e) => changeSettings({ showJpgQuality: e.target.checked })} />
+            JPG 품질 보기
+          </label>
         </section>
       )}
 

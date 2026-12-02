@@ -61,9 +61,10 @@ export function cleanName(text) {
 // 설정: { sizes: { "1080x2340": 자를 곳 } (크기마다 마지막으로 쓴 것), saveMode, folderName, suffix, quality: JPG 품질, webpQuality: WebP 품질(100은 무손실),
 //   format: 저장 형식(FORMATS),
 //   together: 같은 크기 사진은 함께 자르기 (2026-12-01부터 처음 값은 끔: 사용자가 사진마다 따로 자르는 일이 더 많다고 했다),
-//   snapOuter: 끌 때 선의 바깥쪽 경계에도 붙기 (2026-12-02, 처음 값 끔: 사용자가 보통 선 안쪽만 남긴다고 했다) }
+//   snapOuter: 끌 때 선의 바깥쪽 경계에도 붙기 (2026-12-02, 처음 값 끔: 사용자가 보통 선 안쪽만 남긴다고 했다),
+//   showJpgQuality: JPG마다 저장된 품질 보기 (2026-12-02 사용자 요청, 처음 값 켬) }
 export function readSettings(saved) {
-  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, webpQuality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false, fitWidth: false, subfolders: false, snapOuter: false };
+  const settings = { sizes: {}, saveMode: SAVE_MODES[0], folderName: DEFAULT_FOLDER, suffix: DEFAULT_SUFFIX, quality: DEFAULT_JPG_QUALITY, webpQuality: DEFAULT_JPG_QUALITY, format: FORMATS[0], together: false, fitWidth: false, subfolders: false, snapOuter: false, showJpgQuality: true };
   if (!saved || typeof saved !== "object") return settings;
   if (saved.sizes && typeof saved.sizes === "object") {
     const entries = Object.entries(saved.sizes).filter(([key, crop]) => /^\d+x\d+$/.test(key) && crop && typeof crop === "object");
@@ -84,6 +85,7 @@ export function readSettings(saved) {
   if (typeof saved.fitWidth === "boolean") settings.fitWidth = saved.fitWidth;
   if (typeof saved.subfolders === "boolean") settings.subfolders = saved.subfolders;
   if (typeof saved.snapOuter === "boolean") settings.snapOuter = saved.snapOuter;
+  if (typeof saved.showJpgQuality === "boolean") settings.showJpgQuality = saved.showJpgQuality;
   return settings;
 }
 

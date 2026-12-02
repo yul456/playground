@@ -54,4 +54,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 /* 결과 줄의 "보기" (저장한 그림을 새 탭에서 연다) */
 .cv-view { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 /* 바꾼 뒤 원본을 "원본" 폴더로 옮기기 (2026-12-01) */
-.cv-keep { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 0.9rem; }
+.cv-keep, .cv-check { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; margin-right: 16px; font-size: 0.9rem; }
+/* JPG의 저장된 품질 (2026-12-02) */
+.cv-quality { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }

@@ -3,6 +3,8 @@ import { fileSize, number } from "../shared/format.js";
 import { JPG_MAX_SIDE, SPLIT_EXAMPLES, SPLIT_LABELS, SPLIT_MODES } from "../shared/imageInfo.js";
 import { DEFAULT_JPG_QUALITY, JPG_QUALITIES } from "../shared/jpgQuality.js";
 import { HUB_URL } from "../shared/site.js";
+import { jpegQualityText, jpegQualityTitle } from "../shared/jpegQuality.js";
+import { useJpegQualities } from "../shared/useJpegQualities.js";
 import { Session } from "./session.js";
 import {
   chooseBase,
@@ -132,7 +134,7 @@ export default function App() {
     const items = groups.map((group) => ({ id: `f${nextId.current++}`, files: group.files, name: group.name, size: group.size }));
     setFiles((list) => [
       ...list,
-      ...items.map((item) => ({ id: item.id, name: item.name, size: item.size, count: item.files.length, status: "opening", shown: true })),
+      ...items.map((item) => ({ id: item.id, name: item.name, size: item.size, count: item.files.length, first: item.files[0], status: "opening", shown: true })),
     ]);
     // 원본의 크기를 알아야 견줄 수 있는지 알 수 있어 원본을 연 뒤에 맡긴다
     if (baseSizeRef.current) sendFiles(s, items);
@@ -251,6 +253,12 @@ export default function App() {
       rows.push({ id: f.id, label: f.name, size: { bytes: f.size, text: fileSize(f.size) }, parts: f.count, shown: f.shown, file: f });
     }
   }
+  // JPG의 저장된 품질 (shared/jpegQuality.js). 나눠 저장한 파일은 첫 장으로 본다
+  const qualityEntries = [];
+  if (base) qualityEntries.push({ key: `base|${base.name}|${base.size}|${base.file.lastModified}`, name: base.name, load: async () => base.file });
+  for (const f of files) if (f.first) qualityEntries.push({ key: f.id, name: f.first.name, load: async () => f.first });
+  const qualities = useJpegQualities(qualityEntries, settings.showJpgQuality);
+  const qualityFor = (row) => (row.id === "base" ? qualities[qualityEntries[0]?.key] : row.file ? qualities[row.id] : null);
   const versions = rows
     .filter((row) => row.shown && (!row.file || row.file.status === "ok"))
     .map((row) => ({
@@ -367,6 +375,12 @@ export default function App() {
                         <th scope="row" className="pc-name">
                           {row.label}
                           {row.jpg && row.id === qualityId(DEFAULT_JPG_QUALITY) && <span className="pc-muted"> (지금 기본값)</span>}
+                          {qualityFor(row) && (
+                            <span className="pc-muted pc-quality" title={jpegQualityTitle(qualityFor(row))}>
+                              {" "}
+                              · {jpegQualityText(qualityFor(row))}
+                            </span>
+                          )}
                           {waiting && <span className="pc-muted"> · 여는 중…</span>}
                           {failed && <span className="pc-error"> · {row.file.message}</span>}
                         </th>
@@ -385,6 +399,10 @@ export default function App() {
                   })}
                 </tbody>
               </table>
+              <label className="pc-check" title="원본이나 견줄 파일이 JPG면 어느 품질로 저장됐는지 알아봐 이름 옆에 보입니다">
+                <input type="checkbox" checked={settings.showJpgQuality} onChange={(e) => changeSettings({ showJpgQuality: e.target.checked })} />
+                JPG 품질 보기
+              </label>
             </div>
           )}
         </section>
