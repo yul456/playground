@@ -11,7 +11,8 @@ export { addFile, folderKey, groupFileList, pickedScan, scanDirectory } from "..
 export { directionOf, SOURCES, TARGETS } from "./formats.js";
 
 // 바꿀 파일과 저장할 이름을 정한다. 바꿀 파일이 있는 폴더만 남긴다.
-// 결과: [{ path, dir, items: [{ name, source: scan의 파일({ handle } 또는 { file }), out: 저장할 이름, outs: 저장할 이름들, exists }] }]
+// 결과: [{ path, dir, items: [{ name, source: scan의 파일({ handle } 또는 { file }), out: 저장할 이름, outs: 저장할 이름들, exists, tooLong, replace }] }]
+// replace: JPG를 JPG로 품질만 바꿔 원본 자리에 같은 이름으로 저장한다 (direction.same)
 // 저장할 이름은 원본과 같은 폴더의 같은 이름에 확장자만 바꾼 것이다 (x.png → x.jpg).
 // 너무 길어 여러 장으로 나누면 그 이름에 번호를 붙인다 (x_1.jpg, x_2.jpg …, measureFiles로 크기를 읽어 두었을 때).
 // exists는 저장할 이름 가운데 하나라도 이미 있다는 뜻이고, 그런 파일은 덮어쓰지 않고 건너뛴다(사용자 결정).
@@ -24,6 +25,11 @@ export function planFolders(scan, direction, split = true) {
     const items = [];
     for (const file of folder.files) {
       if (!direction.source.test(file.name)) continue;
+      // JPG를 JPG로 품질만 바꿀 때는 같은 이름으로 원본 자리에 저장한다(원본은 "원본" 폴더로 옮긴다, App.jsx). 나누지 않는다
+      if (direction.same?.(file.name)) {
+        items.push({ name: file.name, source: file, out: file.name, outs: [file.name], exists: false, tooLong: false, replace: true });
+        continue;
+      }
       const out = `${file.name.replace(/\.[^.]*$/, "")}.${direction.ext}`;
       const parts = partsFor(file.size, direction);
       const tooLong = !split && parts > 1;

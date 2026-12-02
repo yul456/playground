@@ -19,7 +19,8 @@ import {
 import Viewer from "./Viewer.jsx";
 
 // 용량을 재는 순서. 기본 품질부터 재고, 가장 오래 걸리는 100은 마지막에 잰다
-const MEASURE_ORDER = [DEFAULT_JPG_QUALITY, ...JPG_QUALITIES.filter((q) => q !== DEFAULT_JPG_QUALITY && q !== 100), ...JPG_QUALITIES.filter((q) => q === 100)];
+// (기본값이 100이면 100이 앞에 한 번만 온다. 2026-12-02부터 기본 100)
+const MEASURE_ORDER = [...new Set([DEFAULT_JPG_QUALITY, ...JPG_QUALITIES.filter((q) => q !== 100), 100])];
 
 function loadSettings() {
   try {

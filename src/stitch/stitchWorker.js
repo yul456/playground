@@ -8,7 +8,10 @@
 //          note: JPG로 만들지 못한 까닭), cancelled, error
 // JPG 한 장에 담기에 너무 긴 묶음은 사진과 사진 사이에서 나눠 JPG 여러 장(parts)으로 만든다. 나머지는 한 장이다.
 // 만든 그림마다 이 화면이 만들었다는 표시를 넣는다 (shared/resultMark.js). 다음에 고른 폴더에서 지난 결과를 알아보는 데 쓴다.
+// 붙일 사진들의 색 정보(ICC)가 모두 같으면(아이폰 스크린샷끼리 등) 화소를 색 변환 없이 풀어 붙이고 그 색 정보를 결과에 넣는다
+// (shared/colorProfile.js, 2026-12-02). 안 그러면 넓은 색 영역(Display P3) 사진의 진한 색이 옅어진다. 서로 다르면 전처럼 sRGB로 바꿔 붙인다.
 // 파일로 저장하는 일은 화면 쪽(shared/saveToFolder.js)이 한다. 여기서 고른 폴더의 파일에 조각마다 바로 쓰지 않는 까닭도 거기 적었다
+import { colorProfileOf, iccPngChunk, sharedProfile, withProfile } from "../shared/colorProfile.js";
 import { jpegSize, jpgMaxHeight, otherWidths, sizeProblem, splitAtPhotos, widthProblem } from "../shared/imageInfo.js";
 import { addMark } from "../shared/resultMark.js";
 import { openPng } from "./png.js";
@@ -33,9 +36,12 @@ self.onmessage = ({ data }) => {
   }
 };
 
-// 휴대폰 사진의 회전 정보(EXIF)를 따라 세운다. 이 옵션을 모르는 옛 브라우저는 옵션 없이 연다
+// 휴대폰 사진의 회전 정보(EXIF)를 따라 세운다. 이 옵션을 모르는 옛 브라우저는 옵션 없이 연다.
+// raw: 색 변환 없이 푼다 (색 정보를 결과에 옮겨 넣을 때)
 let decodeOptions = { imageOrientation: "from-image" };
-async function decode(file) {
+const reader = (blob) => async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer());
+async function decode(file, raw = false) {
+  if (raw) return createImageBitmap(file, { ...decodeOptions, colorSpaceConversion: "none" });
   try {
     return await createImageBitmap(file, decodeOptions);
   } catch (err) {
@@ -46,8 +52,8 @@ async function decode(file) {
 }
 
 // 처음 크기를 잴 때와 같은 그림인지 본다 (그사이 파일이 바뀌었을 수 있다)
-async function openSame(item) {
-  const bitmap = await decode(item.file);
+async function openSame(item, raw) {
+  const bitmap = await decode(item.file, raw);
   if (bitmap.width !== item.width || bitmap.height !== item.height) {
     bitmap.close();
     throw new Error(`${item.file.name}: 처음 열었을 때와 크기가 다릅니다`);
@@ -88,7 +94,7 @@ function blobSink() {
 // (인코더는 캔버스 한 장을 통째로 받는다). 나눠 만들 때는 장마다 부른다.
 // 캔버스는 화소마다 4바이트를 쓴다 (4000×24000이면 약 400MB). 만들 수 있는 크기인지는 부르는 쪽이 먼저 본다.
 // part: { index: 몇 번째 장(1부터), count: 모두 몇 장, totalRows: 이어 붙인 그림 전체의 높이 }
-async function makeJpg(items, width, [start, end], quality, check, post, part) {
+async function makeJpg(items, width, [start, end], quality, check, post, part, profile) {
   const rows = end - start;
   const canvas = new OffscreenCanvas(width, rows);
   try {
@@ -105,7 +111,7 @@ async function makeJpg(items, width, [start, end], quality, check, post, part) {
       const to = Math.min(end, y);
       if (from >= to) continue;
       check();
-      const bitmap = await openSame(item);
+      const bitmap = await openSame(item, Boolean(profile));
       // 좁은 사진은 가운데에 둔다
       ctx.drawImage(bitmap, 0, from - top, item.width, to - from, Math.floor((width - item.width) / 2), from - start, item.width, to - from);
       bitmap.close();
@@ -117,7 +123,7 @@ async function makeJpg(items, width, [start, end], quality, check, post, part) {
     // 만든 JPG의 크기가 맞는지 본다. 인코더가 담지 못하는 크기는 오류 없이 잘려 나온 적이 있다
     const made = blob.type === "image/jpeg" ? await jpegSize(async (from, to) => new Uint8Array(await blob.slice(from, to).arrayBuffer())) : null;
     if (!made || made.width !== width || made.height !== rows) throw new Error("JPG가 온전히 만들어지지 않았습니다");
-    return blob;
+    return profile ? withProfile(blob, profile) : blob;
   } finally {
     // 캔버스가 잡은 메모리를 바로 놓는다
     canvas.width = 0;
@@ -127,9 +133,9 @@ async function makeJpg(items, width, [start, end], quality, check, post, part) {
 
 // PNG로 만든다. 사진을 위에서부터 몇백~몇천 줄씩 흰 바탕에 그려 PNG에 붙인다. 좁은 사진은 가운데에 둔다.
 // 캔버스 한 장에 다 그리지 않아 길이에 한계가 없고 메모리를 적게 쓴다
-async function makePng(items, width, height, check, post) {
+async function makePng(items, width, height, check, post, profile) {
   const sink = blobSink();
-  const png = await openPng(width, height, sink);
+  const png = await openPng(width, height, sink, profile ? [await iccPngChunk(profile)] : []);
   try {
     const strip = Math.max(1, Math.min(height, STRIP_ROWS, Math.floor(STRIP_PIXELS / width)));
     const canvas = new OffscreenCanvas(width, strip);
@@ -138,7 +144,7 @@ async function makePng(items, width, height, check, post) {
     let rowsDone = 0;
     for (const [k, item] of items.entries()) {
       check();
-      const bitmap = await openSame(item);
+      const bitmap = await openSame(item, Boolean(profile));
       try {
         const x = Math.floor((width - item.width) / 2);
         for (let y = 0; y < item.height; y += strip) {
@@ -162,7 +168,7 @@ async function makePng(items, width, height, check, post) {
   }
 }
 
-async function run({ id, files, format = "png", quality = 95, split = true, splitMode = "even", sameWidth = false, sizes = null }) {
+async function run({ id, files, format = "png", quality = 100, split = true, splitMode = "even", sameWidth = false, sizes = null }) {
   const current = { id, cancelled: false };
   job = current;
   const post = (message) => self.postMessage({ id, ...message });
@@ -197,6 +203,8 @@ async function run({ id, files, format = "png", quality = 95, split = true, spli
       const other = otherWidths(items.map((item) => item.width));
       for (let k = items.length - 1; k >= 0; k--) if (other[k]) narrow.unshift(items.splice(k, 1)[0].file.name);
     }
+    // 사진들의 색 정보가 모두 같고 옮길 수 있으면 그것 (shared/colorProfile.js). 아니면 null이라 sRGB로 바꿔 붙인다
+    const profile = sharedProfile(await Promise.all(items.map((item) => colorProfileOf(reader(item.file)).catch(() => null))))?.profile ?? null;
     const width = Math.max(...items.map((item) => item.width));
     const height = items.reduce((sum, item) => sum + item.height, 0);
     const done = (parts, made, note) =>
@@ -228,7 +236,7 @@ async function run({ id, files, format = "png", quality = 95, split = true, spli
           const parts = [];
           for (const [k, range] of ranges.entries()) {
             const part = { index: k + 1, count: ranges.length, totalRows: height };
-            parts.push({ blob: await addMark(await makeJpg(items, width, range, quality, check, post, part)), height: range[1] - range[0] });
+            parts.push({ blob: await addMark(await makeJpg(items, width, range, quality, check, post, part, profile)), height: range[1] - range[0] });
           }
           done(parts, "jpg", null);
           return;
@@ -240,7 +248,7 @@ async function run({ id, files, format = "png", quality = 95, split = true, spli
     }
 
     // 3. PNG로 만든다. PNG는 길이에 한계가 없어 늘 한 장이다
-    done([{ blob: await addMark(await makePng(items, width, height, check, post)), height }], "png", note);
+    done([{ blob: await addMark(await makePng(items, width, height, check, post, profile)), height }], "png", note);
   } catch (err) {
     if (err instanceof Cancelled) post({ type: "cancelled", skipped });
     else post({ type: "error", message: err?.message || String(err), skipped });

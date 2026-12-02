@@ -32,7 +32,8 @@ function loadSettings() {
     bitrates: Object.fromEntries(TARGETS.filter((t) => t.lossy).map((t) => [t.key, t.bitrates[0]])),
     video: true,
     // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮기기 (2026-12-01, 처음 값 끔)
-    moveOriginal: false,
+    // 2026-12-02부터 켬 (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+    moveOriginal: true,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));

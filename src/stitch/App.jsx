@@ -61,11 +61,12 @@ function loadSettings() {
   const settings = {
     suffix: "",
     naming: NAMINGS[0],
-    format: FORMATS[0],
+    // 2026-12-02부터 기본은 PNG · 최대 + 나머지 · 폭이 다른 사진은 붙이지 않기 켬 (사용자가 기본값 고르기 페이지에서 골랐다)
+    format: "png",
     quality: DEFAULT_JPG_QUALITY,
     split: true,
-    splitMode: SPLIT_MODES[0],
-    sameWidth: false,
+    splitMode: "max",
+    sameWidth: true,
     used: [],
     old: [],
   };

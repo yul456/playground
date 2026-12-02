@@ -81,7 +81,9 @@ src/
                         고른 폴더 읽기 folderScan.js, 오디오 태그 보이기·견주기 audioTags.js, 깨진 한글 고치기 textRepair.js,
                         폴더 고르기와 저장 권한 folderAccess.js, 끌어다 놓은 폴더·파일 받기 dropItems.js·useFileDrop.js,
                         지난번 폴더 다시 열기 lastFolder.js, 저장한 그림을 새 탭에서 보기 viewFile.js,
-                        바꾼 뒤 원본을 "원본" 폴더로 옮기기 keepOriginal.js)
+                        바꾼 뒤 원본을 "원본" 폴더로 옮기기 keepOriginal.js,
+                        JPG 조각 읽기와 색 정보(ICC) 옮기기 jpegMeta.js, PNG 조각 pngMeta.js,
+                        색 정보 읽고 넣기 colorProfile.js)
   home/                 첫 화면. FEATURES 배열에 기능 카드를 두고 GROUPS의 묶음별로 보인다
   weather/              날씨 기능
   ladder/               사다리 타기
@@ -139,9 +141,9 @@ vite.config.js          기준 경로(/playground/), 포트, 기능 페이지 �
 | 리버시 | `src/reversi/`, `reversi/` | 없음 |
 | 골프 (스코어카드·라운드 날씨·3D 코스) | `src/golf/`, `golf/` | `leaflet` (라운드 날씨 지도), `maplibre-gl` (3D 코스 지도). 사진 인식은 패키지 없이 숫자 모양 견본 `digitTemplates.js`와 비교하는 자체 코드 |
 | 사진 세로로 붙이기 | `src/stitch/`, `stitch/` | 없음 (PNG 압축은 브라우저 내장 CompressionStream, JPG는 브라우저 내장 인코더) |
-| 사진 형식 바꾸기 | `src/convert/`, `convert/` | 없음 (JPG는 브라우저 내장 인코더로 만든다) |
+| 사진 형식 바꾸기 | `src/convert/`, `convert/` | 없음 (JPG는 브라우저 내장 인코더로 만든다. PNG·JPG끼리 바꿀 때 원본의 색 정보를 `src/shared/colorProfile.js`로 옮긴다) |
 | 사진 비교 | `src/photo-compare/`, `photo-compare/` | 없음 (품질별 JPG는 브라우저 내장 인코더로 보이는 칸만 만든다) |
-| 사진 자르기 | `src/crop/`, `crop/` | 없음 (브라우저 내장 인코더로 만들고, 원본의 색 정보 조각은 자체 코드 `imageMeta.js`로 옮긴다) |
+| 사진 자르기 | `src/crop/`, `crop/` | 없음 (브라우저 내장 인코더로 만들고, 원본의 색 정보 조각은 자체 코드 `imageMeta.js`·`src/shared/jpegMeta.js`·`pngMeta.js`로 옮긴다) |
 | 영상 장면 뽑기 | `src/video-frames/`, `video-frames/` | `mediabunny` (영상을 열고 크롬의 WebCodecs로 풀어 장면을 찾고 그림을 만든다, MPL-2.0). 장면 찾기는 자체 코드 `scenes.js` |
 | 오디오 자르기 | `src/audio-cut/`, `audio-cut/` | `mediabunny` (MP3·WAV가 아닌 형식을 다시 압축하지 않고 자르기, MPL-2.0, 그런 파일을 열 때만 받음), `@mediabunny/flac-encoder` (FLAC을 다시 압축해야 할 때만 받음, MPL-2.0). MP3·WAV는 패키지 없이 자체 코드 |
 | 오디오 형식 바꾸기 | `src/audio-convert/`, `audio-convert/` | `mediabunny` (풀고 다시 만들기, 바꾸기를 누를 때 받음), `@mediabunny/mp3-encoder` (LAME, MP3로 바꿀 때만 받음), `@mediabunny/flac-encoder` (FLAC으로 바꿀 때만 받음), `@mediabunny/aac-encoder` (FFmpeg의 AAC 인코더, 크롬이 그 설정으로 AAC를 만들지 못할 때만 받음). 모두 MPL-2.0 |

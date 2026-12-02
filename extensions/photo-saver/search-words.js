@@ -29,7 +29,8 @@ export const tidyText = (text) => cut(String(text ?? "").replace(/\s+/g, " ").tr
 // chrome.storage.local의 trimChars에 기호를 이어 붙인 글로 둔다 ("-_"). 저장한 적이 없으면 사용자가 말한 "-" 하나다 (처음 값은 내가 정했다).
 // select-button.js는 이 모듈을 가져다 쓸 수 없어 같은 처음 값을 따로 적어 둔다. 고치면 함께 고친다.
 export const TRIM_KEY = "trimChars";
-export const TRIM_DEFAULT = "-";
+// 1.43.0부터 "-/" (2026-12-02 사용자가 골랐다)
+export const TRIM_DEFAULT = "-/";
 export const TRIM_MAX = 30;
 
 // 적은 것에서 기호만 남긴다: 빈칸·글자·숫자는 뺀다 (글의 앞뒤 글자가 떨어져 나가지 않게). 같은 기호는 한 번만, TRIM_MAX개까지

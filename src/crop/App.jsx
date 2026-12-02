@@ -205,6 +205,8 @@ export default function App() {
   const pixelsRef = useRef(null);
   const currentRef = useRef(null);
   const changeCropRef = useRef(null);
+  const editKeyRef = useRef(null);
+  const arrowKeyRef = useRef(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const stopRef = useRef(false);
@@ -659,6 +661,22 @@ export default function App() {
     e.preventDefault();
     go(e.key === "PageUp" ? -1 : 1);
   }
+  editKeyRef.current = onEditKey;
+
+  // 사진을 연 뒤 고치는 칸을 한 번 누르지 않아도 단축키가 듣게 한다 (2026-12-02 사용자 요청).
+  // 포커스가 고치는 칸 밖(버튼, 빈 곳 등)에 있으면 여기서 받는다. 글자를 넣는 칸과 고르는 칸은 그 칸의 키로 둔다
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.defaultPrevented || !currentRef.current?.size) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest(".cr-edit-card")) return;
+      if (target?.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.key.startsWith("Arrow")) arrowKeyRef.current?.(e);
+      else editKeyRef.current?.(e);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   function setChecked(id, checked) {
     setPhotos((list) => list.map((p) => (p.id === id ? { ...p, checked } : p)));
@@ -1221,6 +1239,10 @@ export default function App() {
                     폭에 맞춰 크게 보기
                   </label>
                 )}
+                <label className="cr-check" title="끌 때 테두리 선의 바깥쪽 경계에도 붙습니다. 끄면 선 안쪽 경계에만 붙어 선이 잘려 나갑니다">
+                  <input type="checkbox" checked={settings.snapOuter} onChange={(e) => setSettings((s) => ({ ...s, snapOuter: e.target.checked }))} />
+                  선 바깥쪽에도 붙기
+                </label>
               </div>
               <div className="cr-tools cr-regions">
                 {regions.length > 1 &&
@@ -1265,6 +1287,8 @@ export default function App() {
                 onActive={setActive}
                 onPick={pickAt}
                 label={current.name}
+                keyRef={arrowKeyRef}
+                snapOuter={settings.snapOuter}
               />
               <p className="cr-size">
                 {number(current.size.width)}×{number(current.size.height)} → <strong>{number(left.width)}×{number(left.height)}px</strong>
@@ -1273,7 +1297,7 @@ export default function App() {
                 사진을 누르면 누른 곳을 둘러싼 직선 경계(테두리, 사진과 사진이 만나는 줄 등) 안쪽만 남기고, 테두리와 그 흐린 가장자리는
                 깔끔하게 잘라 냅니다. 테두리가 여러 겹이면 누른 곳에 따라 몇째 겹까지 남길지 정해집니다. 테두리 선을 Alt를 누른 채 누르면 그
                 선의 안쪽만 남깁니다(사진이 테두리에 바로 붙어 있을 때). 자를 줄을 끌면 가까운 직선 경계에 붙습니다(초록색, Alt를 누르면 붙지
-                않음).
+                않음). 테두리 선은 안쪽 경계에만 붙어 선이 잘려 나갑니다("선 바깥쪽에도 붙기"를 켜면 바깥쪽에도 붙습니다).
               </p>
               <p className="cr-hint">
                 자를 줄(밝은 곳의 테두리)을 끌어 옮기고, 네모 안을 끌면 크기 그대로 네모를 옮기고, 네모 밖에서 끌면 새로 그립니다(네모 안에서

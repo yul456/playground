@@ -6,14 +6,16 @@ export const SURFACES = ["window", "any"];
 export const SURFACE_LABELS = { window: "창이나 탭만", any: "화면 전체도" };
 // 초당 장수
 export const RATES = [15, 30, 60];
-export const DEFAULT_RATE = 30;
+// 2026-12-02부터 60장 (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+export const DEFAULT_RATE = 60;
 // 화질: 영상의 초당 비트 수. 화면은 멈춰 있는 때가 많아 실제 크기는 이보다 작다
 export const QUALITIES = [
   { key: "low", label: "작게", bits: 2_500_000 },
   { key: "normal", label: "보통", bits: 6_000_000 },
   { key: "high", label: "좋게", bits: 14_000_000 },
 ];
-export const DEFAULT_QUALITY = "normal";
+// 2026-12-02부터 기본은 "좋게"(14Mbps): 사용자가 화질 관련 기본값은 모두 가장 좋은 것으로 정했다 (전에는 "보통")
+export const DEFAULT_QUALITY = "high";
 // 저장 형식. 크롬이 그 형식으로 녹화하지 못하면 다른 쪽으로 녹화한다
 export const FORMATS = ["mp4", "webm"];
 // 형식마다 차례로 물어볼 녹화 형식(MediaRecorder의 mimeType). 앞의 것이 되면 그것을 쓴다

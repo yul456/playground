@@ -24,7 +24,7 @@ const SNAPPED = "#16a34a";
 // 한 사진에서 여러 곳을 자를 때(2026-12-01): crop은 지금 고치는 곳이고, others는 다른 곳들 [{ crop, n: 몇 번 곳 }](점선으로 보이기만 한다),
 // number는 지금 고치는 곳의 번호다 (한 곳뿐이면 null)
 // fitWidth(2026-12-01): 사진을 칸 폭에 맞춰 크게 보이고 칸 안에서 위아래로 스크롤한다 (세로로 긴 사진. 아니면 화면 높이에도 맞춘다)
-export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null, fitWidth = false }) {
+export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null, fitWidth = false, keyRef = null, snapOuter = true }) {
   const stageRef = useRef(null);
   const mainRef = useRef(null);
   const loupeRef = useRef(null);
@@ -320,7 +320,7 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
   function snapLine(next, edge, alt) {
     if (!pixels || alt) return false;
     const radius = SNAP / (layoutRef.current?.scale ?? 1);
-    const b = snapEdge(pixels, edge, lineAt(next, edge), next, radius);
+    const b = snapEdge(pixels, edge, lineAt(next, edge), next, radius, { outer: snapOuter });
     if (b === null) return false;
     if (edge === "top") next.top = Math.max(0, Math.min(b, height - next.bottom - 1));
     if (edge === "bottom") next.bottom = Math.max(0, Math.min(height - b, height - next.top - 1));
@@ -449,6 +449,8 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
     modeRef.current = "line";
     onChange(next, "key");
   }
+  // 화면의 다른 곳에 포커스가 있을 때도 화살표 키가 듣게 App이 이 함수를 부른다
+  if (keyRef) keyRef.current = onKeyDown;
 
   return (
     <div className="cr-editor">

@@ -349,6 +349,18 @@ const EDGE_SHARE = 0.5;
 // 경계는 둘레보다 뚜렷해야 한다: 4줄 떨어진 양쪽 줄보다 이만큼 더 많이 바뀌어야 한다 (자글자글한 무늬는 어느 줄이나 많이 바뀌어 경계가 아니다)
 const PROMINENCE = 0.25;
 const AROUND = 4;
+
+// 경계 b와 견줄 둘레의 세기: 4줄 떨어진 양쪽(score(b ± AROUND)) 가운데 센 쪽.
+// 다만 센 쪽이 같은 선의 반대쪽 끝이면(둘 사이 가운데 줄은 바뀌지 않고, 반대편 4줄 옆이 더 약하면) 그쪽은 빼고 견준다.
+// 두께가 딱 4px인 선은 바깥·안쪽 경계가 서로의 4줄 옆이라 둘 다 지워졌다 (2026-12-02). 양쪽이 같이 센 줄무늬는 전처럼 지운다
+function aroundOf(score, b, here) {
+  const lo = score(b - AROUND);
+  const hi = score(b + AROUND);
+  const plain = (at) => score(at) < here * 0.4;
+  if (hi > lo && plain(b + AROUND / 2)) return lo;
+  if (lo > hi && plain(b - AROUND / 2)) return hi;
+  return Math.max(lo, hi);
+}
 // 끌 때는 끊이지 않고 이만큼(줄 길이의 몫) 바뀌는 곧은 줄에도 붙는다. 줄이 길면 이 길이(px)만 넘어도 된다
 const SNAP_RUN = 0.3;
 const SNAP_RUN_PX = 100;
@@ -356,8 +368,10 @@ const SNAP_RUN_PX = 100;
 // 자를 줄(side)을 at 자리 가까이(radius 안)의 직선 경계에 붙인다. 붙일 경계가 없으면 null.
 // at과 돌려주는 값은 줄의 자리다: top·left는 남길 첫 줄(칸), bottom·right는 잘라 낼 첫 줄(칸) (crop.bottom = 높이 − 자리).
 // 경계 b는 b − 1과 b 사이다. 그 사이에서 색이 크게 바뀌는 화소가 자를 줄 길이(지금 남길 곳의 폭이나 높이)의 절반 이상이면 경계다.
-// 가장 뚜렷한 경계에 붙이고(비슷하면 at에 가까운 것), 흐린 경계(두세 줄에 걸쳐 바뀜)면 남길 쪽 끝까지 가서 흐린 줄이 남지 않게 한다
-export function snapEdge({ width, height, data }, side, at, crop, radius) {
+// 가장 뚜렷한 경계에 붙이고(비슷하면 at에 가까운 것), 흐린 경계(두세 줄에 걸쳐 바뀜)면 남길 쪽 끝까지 가서 흐린 줄이 남지 않게 한다.
+// outer가 false면 선의 바깥쪽 경계에는 붙지 않는다 (2026-12-02 사용자 요청: 보통 선 안쪽만 남기려고 자른다. 화면의 처음 값).
+// 선의 바깥쪽: 남길 쪽으로 LINE_MAX 줄 안에 같은 선의 반대쪽 끝(또 하나의 경계)이 있고, 그 사이 띠가 한 가지 색인 경계 (lineOuter)
+export function snapEdge({ width, height, data }, side, at, crop, radius, { outer = true } = {}) {
   const horizontal = side === "top" || side === "bottom";
   const from = horizontal ? crop.left : crop.top;
   const to = horizontal ? width - crop.right : height - crop.bottom;
@@ -372,12 +386,49 @@ export function snapEdge({ width, height, data }, side, at, crop, radius) {
     const s = strength(b);
     if (s > 0) found.push({ b, s });
   }
-  if (!found.length) return null;
-  const top = Math.max(...found.map((f) => f.s));
-  let best = found.filter((f) => f.s >= top - 0.05).reduce((a, f) => (Math.abs(f.b - at) < Math.abs(a.b - at) ? f : a)).b;
   const keep = side === "top" || side === "left" ? 1 : -1;
+  const kept = outer ? found : found.filter((f) => !lineOuter(image, horizontal, f.b, keep, from, to, strength));
+  if (!kept.length) return null;
+  const top = Math.max(...kept.map((f) => f.s));
+  let best = kept.filter((f) => f.s >= top - 0.05).reduce((a, f) => (Math.abs(f.b - at) < Math.abs(a.b - at) ? f : a)).b;
   for (let k = 0; k < 3 && strength(best + keep) > 0; k++) best += keep;
   return best;
+}
+
+// 이만큼(줄) 안의 띠까지 선으로 본다. 더 두꺼운 띠(액자의 넓은 매트 등)는 한 영역이라 양쪽 경계에 모두 붙는다
+const LINE_MAX = 24;
+// 선의 처음과 끝 줄의 평균 색이 이만큼 안이면 한 가지 색의 띠(선)로 본다
+const LINE_SAME = 24;
+
+// 줄(horizontal) 또는 칸 at의 [from, to) 평균 색
+function lineColor({ width, data }, horizontal, at, from, to) {
+  const sum = [0, 0, 0];
+  for (let k = from; k < to; k++) {
+    const i = horizontal ? (at * width + k) * 4 : (k * width + at) * 4;
+    sum[0] += data[i];
+    sum[1] += data[i + 1];
+    sum[2] += data[i + 2];
+  }
+  return sum.map((v) => v / Math.max(1, to - from));
+}
+
+// 경계 b가 선의 바깥쪽 경계인지. keep: 남길 쪽(1이면 b보다 큰 줄, −1이면 작은 줄). strength: 경계의 세기(0이면 경계 아님).
+// 흐린 경계(이어진 세 줄까지)를 지나, 바뀌지 않는 줄을 하나 이상 건너 LINE_MAX 안에 또 경계가 있고 그 사이 띠의 처음과 끝 색이 같으면 그렇다.
+// 1px 선은 두 경계가 붙어 있어 흐린 경계로 본다(전처럼 선을 잘라 내는 쪽에 붙는다)
+function lineOuter(image, horizontal, b, keep, from, to, strength) {
+  const size = horizontal ? image.height : image.width;
+  let end = b;
+  for (let n = 0; n < 3 && strength(end + keep) > 0; n++) end += keep;
+  if (strength(end + keep) > 0) return false;
+  for (let c = end + keep; Math.abs(c - b) <= LINE_MAX && c >= 1 && c <= size - 1; c += keep) {
+    if (strength(c) <= 0) continue;
+    // 띠의 줄: keep이 1이면 end … c − 1, −1이면 c … end − 1
+    const [first, last] = keep > 0 ? [end, c - 1] : [c, end - 1];
+    const a = lineColor(image, horizontal, first, from, to);
+    const z = lineColor(image, horizontal, last, from, to);
+    return Math.max(...a.map((v, k) => Math.abs(v - z[k]))) <= LINE_SAME;
+  }
+  return false;
 }
 
 // 경계 b(b − 1과 b 사이)에서 색이 EDGE 넘게 바뀌는 화소의 몫. horizontal이면 가로 경계(줄 b − 1과 b)를 [from, to) 칸에서,
@@ -399,7 +450,7 @@ function straightShare(image, horizontal, b, from, to) {
   if (share < EDGE_SHARE * 0.6) return share;
   const size = horizontal ? image.height : image.width;
   const side = (at) => (at < 1 || at > size - 1 ? 0 : edgeShare(image, horizontal, at, from, to));
-  return share - Math.max(side(b - AROUND), side(b + AROUND)) >= PROMINENCE ? share : 0;
+  return share - aroundOf(side, b, share) >= PROMINENCE ? share : 0;
 }
 
 // 경계 b에서 색이 바뀌는 화소가 끊이지 않고 이어진 가장 긴 길이의 몫 (2화소까지 끊긴 것은 이어진 것으로 본다)
@@ -436,7 +487,7 @@ function snapScore(image, horizontal, b, from, to) {
   const enough = here >= EDGE_SHARE || (long >= Math.min(SNAP_RUN, SNAP_RUN_PX / span) && long * span >= 20);
   if (!enough) return 0;
   // 짧은 곧은 줄(긴 줄의 12% 등)도 둘레보다 뚜렷하면 되도록, 뚜렷한 정도는 그 세기의 60%까지만 요구한다
-  return here - Math.max(score(b - AROUND), score(b + AROUND)) >= Math.min(PROMINENCE, here * 0.6) ? here : 0;
+  return here - aroundOf(score, b, here) >= Math.min(PROMINENCE, here * 0.6) ? here : 0;
 }
 
 // 겹친 네모를 찾을 때: 변이 될 줄은 바뀌는 화소가 끊이지 않고 이만큼(px) 넘게 이어지고, 쪽마다 누른 곳에서 가까운 몇 개만 본다.
@@ -452,7 +503,7 @@ function covers(image, horizontal, b, from, to) {
   if (share < COVER) return false;
   const size = horizontal ? image.height : image.width;
   const side = (at) => (at < 1 || at > size - 1 ? 0 : edgeShare(image, horizontal, at, from, to));
-  return share - Math.max(side(b - AROUND), side(b + AROUND)) >= Math.min(PROMINENCE, share * 0.6);
+  return share - aroundOf(side, b, share) >= Math.min(PROMINENCE, share * 0.6);
 }
 
 // 직선 경계로 찾은 네모(rect, 끝 빼고) 안에서 누른 곳을 품는 더 작은 네모 (액자의 매트 안 사진처럼 겹친 네모. 사진이 그림 폭의 절반이 안 되고

@@ -37,7 +37,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .gif-bar span { display: block; height: 100%; background: var(--accent); }
 
 /* 만든 움짤 */
-.gif-result img { display: block; max-width: 100%; max-height: 70vh; border-radius: 10px; background: var(--bg); }
+/* width·height를 auto로 두어야 칸보다 넓을 때 줄여도 비율이 그대로다 (img의 height 속성이 남으면 세로로 길쭉해졌다, 2026-12-02) */
+.gif-result img { display: block; width: auto; height: auto; max-width: 100%; max-height: 70vh; border-radius: 10px; background: var(--bg); }
 .gif-result p { margin: 10px 0 0; font-variant-numeric: tabular-nums; }
 .gif-ok { color: #16a34a; }
 .gif-warn { color: #d97706; }

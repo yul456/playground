@@ -28,7 +28,8 @@ const TITLE = document.title;
 
 // 설정: { surface(SURFACES), audio: 소리도 담을지, rate(RATES), quality(QUALITIES의 key), format(FORMATS) }
 function loadSettings() {
-  const settings = { surface: SURFACES[0], audio: false, rate: DEFAULT_RATE, quality: DEFAULT_QUALITY, format: FORMATS[0] };
+  // 소리도 담기는 2026-12-02부터 켬 (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+  const settings = { surface: SURFACES[0], audio: true, rate: DEFAULT_RATE, quality: DEFAULT_QUALITY, format: FORMATS[0] };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (SURFACES.includes(saved?.surface)) settings.surface = saved.surface;

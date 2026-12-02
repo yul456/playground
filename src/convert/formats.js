@@ -23,17 +23,23 @@ export const SOURCES = [
   { key: "avif", label: "AVIF", match: /\.avif$/i, accept: { "image/avif": [".avif"] } },
 ];
 
-export const DEFAULT_TARGET = "jpg";
+// 2026-12-02부터 기본은 PNG (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+export const DEFAULT_TARGET = "png";
 export const targetOf = (key) => TARGETS.find((target) => target.key === key) ?? TARGETS.find((target) => target.key === DEFAULT_TARGET);
 export const sourceOf = (name) => SOURCES.find((source) => source.match.test(name)) ?? null;
 
 // 바꾸는 방법: 만들 형식(target)과 바꿀 파일의 형식들(sources, SOURCES의 key). 만들 형식과 같은 형식의 파일은 바꾸지 않는다.
-// 결과: { target, sources, source: 바꿀 파일인지 보는 { test(name) }, accept, from: "PNG·WebP"처럼 바꿀 형식 이름, to, ext, type }
-export function directionOf(targetKey, sourceKeys = SOURCES.map((source) => source.key)) {
+// 다만 sameJpg면 JPG를 JPG로 품질만 바꿔 다시 저장한다 (2026-12-02 사용자 요청: 다 고친 사진의 용량만 줄이려고).
+// 이 설정은 바꿀 파일의 형식(sourceKeys)과 따로 둔다. sourceKeys에는 처음부터 JPG가 들어 있어서, 거기에 맡기면 PNG를 JPG로 바꾸던 폴더의 JPG까지 다시 저장된다.
+// 결과: { target, sources, source: 바꿀 파일인지 보는 { test(name) }, same(name): 품질만 바꿀 파일인지, accept, from: "PNG·WebP"처럼 바꿀 형식 이름, to, ext, type }
+export function directionOf(targetKey, sourceKeys = SOURCES.map((source) => source.key), { sameJpg = false } = {}) {
   const target = targetOf(targetKey);
-  const sources = SOURCES.filter((source) => source.key !== target.key && sourceKeys.includes(source.key));
+  const keepsJpg = sameJpg && target.key === "jpg";
+  const sources = SOURCES.filter((source) => (source.key !== target.key ? sourceKeys.includes(source.key) : keepsJpg));
+  const jpg = SOURCES.find((source) => source.key === "jpg");
   return {
     key: `${sources.map((source) => source.key).join("+")}-${target.key}`,
+    same: (name) => keepsJpg && jpg.match.test(name),
     target,
     sources,
     source: { test: (name) => sources.some((source) => source.match.test(name)) },

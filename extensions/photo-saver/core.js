@@ -24,17 +24,19 @@ export const STITCH_FORMATS = ["jpg", "png"];
 export const TOO_LONG = ["split", "png"];
 // 열린 탭 받기에서 받기 전에 탭을 앞에 띄워 내려 보는 방법 (기본이 맨 앞)
 export const SHOW_PAGE = ["on", "off"];
-// JPG 품질과 기본값. 사이트의 src/shared/jpgQuality.js와 같은 값이다 (바꾸면 함께 바꾼다. 기본 95를 고른 까닭도 거기 있다).
+// JPG 품질과 기본값. 사이트의 src/shared/jpgQuality.js와 같은 값이다 (바꾸면 함께 바꾼다. 기본값을 고른 까닭도 거기 있다).
 // 선택지는 100부터 85까지 5씩이다 (사용자 요청, 1.18.0. 그 전에는 100·95·90·80이었다). 저장해 둔 값이 선택지에 없으면 기본값으로 돌아간다
 export const JPG_QUALITIES = [100, 95, 90, 85];
-export const DEFAULT_JPG_QUALITY = 95;
+// 2026-12-02부터 100 (사이트의 src/shared/jpgQuality.js와 같다. 사용자가 품질 기본값은 모두 가장 좋은 것으로 정했다)
+export const DEFAULT_JPG_QUALITY = 100;
 // 고른 링크를 탭으로 열 때 한 번에 열어 두는 탭 수. "탭으로 열기"는 한 번 누를 때 이만큼까지 연다(1.32.0은 30, 1.34.0부터 50. 사용자 요청)
 export const OPEN_MAX = 50;
 // 탭을 여러 개 열 때 탭 사이의 간격(초). "탭으로 열기"와 열린 탭 받기가 주소로 더한 페이지를 미리 열 때 쓴다 (1.35.0, 2026-11-27).
 // 사용자가 처음엔 기본 0으로 두고 필요할 때 넣자고 했다가 기본값은 나에게 맡겼다. 0.5초로 정했다(내 판단): 50개를 열면 25초 걸리지만,
 // 한 사이트에 수십 개를 한꺼번에 요청해 막히거나 PC가 버거워지는 것을 줄인다. 0.1·0.2초는 1.37.0에서 사용자 요청으로 더했고, 1.38.0에서 사용자가 0·0.1·0.2·0.5·1초로 정했다
 export const OPEN_GAPS = [0, 0.1, 0.2, 0.5, 1];
-export const DEFAULT_OPEN_GAP = 0.5;
+// 1.43.0부터 0.1초 (2026-12-02 사용자가 골랐다. 전에는 0.5초)
+export const DEFAULT_OPEN_GAP = 0.1;
 // 다 뜬 뒤 기다리기: 열린 탭 받기에서 탭이 다 뜬 지 이만큼(초) 지난 뒤에 받는다 (임시 그림을 나중에 진짜 사진으로 바꾸는 사이트에 쓴다). 0이면 기다리지 않는다.
 // 1.35.0~1.37.x는 "연 뒤 기다리기"로 탭을 연 때부터 셌다. 1.38.0에서 사용자 요청으로 다 뜬 때부터 센다.
 // 목록은 1.38.0에서 사용자가 정했다
@@ -60,16 +62,17 @@ export function loadSettings() {
   // 전 판의 값(showPages, fast, slow)은 옮기지 않고 기본값으로 한다 (1.38.0. CLAUDE.md "반드시 지킬 것")
   const fallback = {
     hideDecor: true,
-    mode: "files",
+    // 받는 방식 이어 붙인 한 장 · PNG · 최대 + 나머지 · 다 받은 탭 닫기 · 내려 보기 안 함 · 간격 0.1초가 1.43.0부터 기본 (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+    mode: "stitch",
     fileNames: "original",
     stitchName: "page",
     customName: "",
-    stitchFormat: STITCH_FORMATS[0],
+    stitchFormat: "png",
     jpgQuality: DEFAULT_JPG_QUALITY,
     tooLong: TOO_LONG[0],
-    splitMode: SPLIT_MODES[0],
-    closeTabs: false,
-    showPage: SHOW_PAGE[0],
+    splitMode: "max",
+    closeTabs: true,
+    showPage: "off",
     // 열린 탭 받기가 끝나면 소리로 알릴지 (1.30.0)
     doneSound: true,
     // 탭을 여러 개 열 때 탭 사이의 간격(초)과, 다 뜬 지 이만큼 지난 뒤에 받기(초) (1.35.0, 1.38.0. OPEN_GAPS·OPEN_WAITS)

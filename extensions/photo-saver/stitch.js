@@ -180,7 +180,7 @@ async function makePng(items, width, height, onProgress) {
 // 결과의 parts는 다 만든 그림 [{ blob, height }]이다. JPG 한 장에 담기에 너무 길어 나눴으면 둘 이상이다.
 // format은 실제로 만든 형식이고, note는 JPG를 바랐는데 PNG로 만든 까닭이다
 // sameWidth: 받아 본 사진 가운데 기준 폭(imageInfo.js의 otherWidths)과 다른 사진은 빼고 붙인다 (1.39.0, 사용자 요청. 1px이라도 다르면 뺀다. 뺀 사진의 까닭은 "width")
-export async function stitchImages(urls, onProgress, { format = "png", quality = 95, split = true, splitMode = "even", sameWidth = false } = {}) {
+export async function stitchImages(urls, onProgress, { format = "png", quality = 100, split = true, splitMode = "even", sameWidth = false } = {}) {
   // 1. 받기와 크기 재기. 폭과 높이를 알아야 형식을 정하고 PNG 머리를 쓸 수 있어서 다 받아 본 뒤에 그린다
   const loaded = new Array(urls.length);
   let next = 0;

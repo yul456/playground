@@ -14,7 +14,7 @@
   self.__photoSaverSelect = true;
   const UI = "photo-saver-ui";
   const KEYS = ["searchWords", "searchPlain", "urlTemplates", "selectButton", "trimChars"];
-  const TRIM_DEFAULT = "-";
+  const TRIM_DEFAULT = "-/";
   let host = null;
   let root = null;
   let text = ""; // 단추를 띄울 때 고른 글

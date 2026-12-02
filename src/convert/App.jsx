@@ -37,7 +37,7 @@ import { moveToKeep } from "../shared/keepOriginal.js";
 
 // localStorage 키는 기능 이름을 앞에 붙여 다른 기능과 겹치지 않게 한다
 const STORAGE_KEY = "playground.convert.v1";
-// 고를 수 있는 품질(shared/jpgQuality.js의 JPG_QUALITIES, JPG·WebP)의 설명. 기본값도 거기 있다 (처음엔 100이었다가 95로 바꿨다).
+// 고를 수 있는 품질(shared/jpgQuality.js의 JPG_QUALITIES, JPG·WebP)의 설명. 기본값도 거기 있다 (처음엔 100이었다가 95로 바꿨고, 2026-12-02에 다시 100으로 했다).
 // JPG의 줄어드는 정도는 PNG 사진(3840×2160 두 장)을 바꿔 잰 어림이다. 85는 재지 않았고, 90(13%)과 전에 있던 80(9%) 사이로 어림했다.
 // WebP는 재지 않아 크기는 적지 않는다
 const QUALITY_HINTS = {
@@ -66,9 +66,12 @@ function loadSettings() {
     sources: SOURCES.map((source) => source.key),
     quality: DEFAULT_JPG_QUALITY,
     split: true,
-    splitMode: SPLIT_MODES[0],
-    // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮기기 (2026-12-01, 처음 값 끔)
-    moveOriginal: false,
+    // 2026-12-02부터 기본은 최대 + 나머지, 원본 옮기기 켬 (사용자가 기본값 고르기 페이지에서 골랐다)
+    splitMode: "max",
+    // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮기기 (2026-12-01. 처음 값은 끔이었다가 2026-12-02부터 켬)
+    moveOriginal: true,
+    // JPG로 바꿀 때 JPG도 품질만 바꿔 원본 자리에 다시 저장하기 (2026-12-02, 처음 값 끔)
+    sameJpg: false,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -78,6 +81,7 @@ function loadSettings() {
     if (typeof saved?.split === "boolean") settings.split = saved.split;
     if (SPLIT_MODES.includes(saved?.splitMode)) settings.splitMode = saved.splitMode;
     if (typeof saved?.moveOriginal === "boolean") settings.moveOriginal = saved.moveOriginal;
+    if (typeof saved?.sameJpg === "boolean") settings.sameJpg = saved.sameJpg;
   } catch {
     // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 기본값으로 시작한다
   }
@@ -129,15 +133,17 @@ function ResultText({ result, exists, tooLong, to, onView }) {
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings);
-  const direction = directionOf(settings.target, settings.sources);
-  const target = direction.target;
-  const quality = QUALITIES.find((q) => q.value === settings.quality) ?? QUALITIES.find((q) => q.value === DEFAULT_JPG_QUALITY);
-  // 그 형식 한 장에 담을 수 있는 높이에 한계가 있는지 (PNG는 없어 나누기 옵션을 보이지 않는다)
-  const limited = Number.isFinite(target.maxSide);
   // 고른 폴더: { name, folders: [{ path, dir, files }] (folders.js scanDirectory), canSave: 원본 옆에 저장할 수 있는지 }.
   // 끌어다 놓은 폴더는 읽을 수만 있어 canSave가 "ask"다: 바꾸기를 누를 때 그 폴더(root)에 저장해도 되는지 브라우저가 묻는다.
   // 파일을 직접 골랐으면(끌어다 놓은 파일도) picked가 붙고 폴더가 하나뿐이다 (folders.js pickedScan). 저장할 곳은 바꿀 때 묻는다
   const [source, setSource] = useState(null);
+  // JPG 품질만 바꾸기는 폴더를 골랐을 때만 한다 (원본을 그 폴더 안의 "원본" 폴더로 옮겨야 한다. 고른 파일은 그 폴더에 쓸 권한이 없다)
+  const sameJpg = settings.sameJpg && !source?.picked;
+  const direction = directionOf(settings.target, settings.sources, { sameJpg });
+  const target = direction.target;
+  const quality = QUALITIES.find((q) => q.value === settings.quality) ?? QUALITIES.find((q) => q.value === DEFAULT_JPG_QUALITY);
+  // 그 형식 한 장에 담을 수 있는 높이에 한계가 있는지 (PNG는 없어 나누기 옵션을 보이지 않는다)
+  const limited = Number.isFinite(target.maxSide);
   // 체크를 끈 파일(itemKey). 폴더나 파일을 새로 고르면 모두 다시 켠다.
   // 폴더를 고른 뒤 바꿀 파일만 골라 둘 수 있다. 그러면 묻지 않고 원래 자리에 저장한다
   const [off, setOff] = useState(() => new Set());
@@ -354,7 +360,7 @@ export default function App() {
   // 너무 길어 여러 장으로 나눴으면 이름에 번호를 붙여(x_1.jpg …) 모두 저장한다. 끝내 저장하지 못한 장만 다운로드로 받는다
   // 바꾼 뒤 원본을 그 폴더 안의 "원본" 폴더로 옮긴다 (옵션. 원본 옆에 저장했을 때만: 고른 파일은 그 폴더에 쓸 권한이 없다)
   async function keepOriginal(folder, item, dir) {
-    if (!settings.moveOriginal || source.picked || !item.source.handle || dir !== folder.dir) return {};
+    if (!settings.moveOriginal || item.replace || source.picked || !item.source.handle || dir !== folder.dir) return {};
     try {
       return { kept: await moveToKeep(dir, item.source.handle) };
     } catch (err) {
@@ -369,9 +375,10 @@ export default function App() {
     if (source.picked) dir = pickedDirRef.current;
     else if (canSaveRef.current) dir = folder.dir;
     // 폴더를 읽은 뒤에 같은 이름의 파일이 생겼을 수도 있다. 덮어쓰지 않도록 바꾸기 전에 한 번 더 본다
-    if (dir && (await anyExists(dir, item.outs))) return { type: "skipped" };
+    // (JPG 품질만 바꾸기는 원본과 같은 이름이라 보지 않는다)
+    if (dir && !item.replace && (await anyExists(dir, item.outs))) return { type: "skipped" };
     const file = item.source.file ?? (await item.source.handle.getFile());
-    const options = { target: target.key, quality: settings.quality, split: settings.split, splitMode: settings.splitMode };
+    const options = { target: target.key, quality: settings.quality, split: settings.split && !item.replace, splitMode: settings.splitMode };
     const made = await runJob(file, options, (p) => report(describe(p)));
     if (made.type !== "done") return made;
     // 크기를 미리 읽지 못했으면(머리가 이상한 파일) 장수가 계획과 다를 수 있다. 그때는 새 이름들이 있는지 다시 본다
@@ -406,6 +413,7 @@ export default function App() {
       made.parts.forEach((part, k) => download(part.blob, names[k]));
       return { ...result, savedTo: "download" };
     }
+    if (item.replace) return replaceOriginal(dir, item, made.parts[0].blob, result, saving());
     let saveError = null;
     let fellBack = 0;
     for (const [k, part] of made.parts.entries()) {
@@ -421,6 +429,31 @@ export default function App() {
     // dir: 저장한 폴더 (결과 줄의 "보기"가 쓴다)
     if (!fellBack) return { ...result, savedTo: "folder", dir, ...(await keepOriginal(folder, item, dir)) };
     return { ...result, savedTo: fellBack === names.length ? "download" : "folder", saveError, fellBack };
+  }
+
+  // JPG 품질만 바꾸기: 원본을 그 폴더 안의 "원본" 폴더로 옮기고, 바꾼 JPG를 원본 자리에 같은 이름으로 저장한다 (2026-12-02 사용자 결정,
+  // 사진 자르기의 "원본 자리에 같은 이름으로"와 같은 방식). 원본을 지우지 않는다. 원본을 옮기지 못하면 저장하지 않는다.
+  // 저장하지 못했거나 멈췄으면 원본을 제자리로 돌려놓는다(저장하지 못한 것은 다운로드로 받는다). 원본 파일은 바꾸기 전에 다 읽어 두었다
+  async function replaceOriginal(dir, item, blob, result, saving) {
+    const handle = item.source.handle;
+    let kept;
+    try {
+      kept = await moveToKeep(dir, handle);
+    } catch (err) {
+      return { type: "error", message: `원본을 "원본" 폴더로 옮기지 못해 저장하지 않았습니다 (${explainSaveError(err).text})` };
+    }
+    const saved = await saveToFolder(dir, item.out, blob, saving);
+    if (saved.ok) return { ...result, savedTo: "folder", dir, kept, replaced: true };
+    let back = "";
+    try {
+      await handle.move(dir, item.name);
+    } catch (err) {
+      back = ` 원본을 제자리로 돌려놓지 못했습니다. "원본/${kept}"에 있습니다 (${explainSaveError(err).text}).`;
+    }
+    if (saved.cancelled) return back ? { type: "error", message: `멈췄습니다.${back}` } : { type: "cancelled" };
+    download(blob, item.out);
+    const saveError = explainSaveError(saved.error);
+    return { ...result, savedTo: "download", fellBack: 1, saveError: back ? { ...saveError, text: `${saveError.text}${back}` } : saveError };
   }
 
   // 저장한 그림을 새 탭에서 연다 (저장 창에서 고른 파일이나, 저장한 폴더의 그 이름)
@@ -489,9 +522,12 @@ export default function App() {
       setResults((all) => ({ ...all, [key]: result }));
       // 저장한 파일을 폴더 목록에 적어 둔다. 다시 돌리면 이미 있는 것으로 보고 건너뛴다.
       // 파일을 직접 골랐을 때는 적지 않는다. 다음에 다른 폴더를 고를 수 있어, 있는지는 고른 폴더에서 그때 본다
-      if (result.savedTo === "folder" && !source.picked) {
+      // (품질만 바꾼 JPG는 원본과 같은 이름이라 이미 목록에 있다. 또 적으면 줄이 둘이 된다)
+      if (result.savedTo === "folder" && !source.picked && !result.replaced) {
         setSource((s) => result.names.reduce((scan, name) => addFile(scan, folder.path, name), s));
       }
+      // 품질만 바꿔 원본 자리에 저장한 JPG는 체크를 끈다. 다시 누르면 바꾼 것을 또 바꾸게 된다
+      if (result.replaced) setOff((now) => new Set(now).add(key));
       if (result.type === "cancelled") break;
     }
     // 저장 창은 새 이름을 고르면 빈 파일을 먼저 만든다. 바꾸지 못했거나 멈췄으면 그 빈 파일을 지운다
@@ -605,6 +641,10 @@ export default function App() {
         : "이 브라우저에서는 결과를 다운로드 폴더로 받습니다. 크롬·엣지에서는 원본과 같은 폴더에 바로 저장합니다.";
   }
 
+  // JPG 품질만 바꾸기로 원본 자리에 저장할 파일이 있으면 알린다 (위의 "원본은 그대로 둡니다"와 다르다)
+  const replaceCount = chosen.filter((item) => item.replace).length;
+  if (source && replaceCount) saveNote += ` 다만 JPG ${number(replaceCount)}개는 품질만 바꿔 원본 자리에 같은 이름으로 저장하고, 원본은 그 폴더 안의 "원본" 폴더로 옮깁니다.`;
+
   let footerText = "";
   if (running) {
     footerText = `${(progress?.done ?? 0) + 1}/${progress?.total ?? chosen.length} · ${Math.floor(overall * 100)}%`;
@@ -655,20 +695,42 @@ export default function App() {
         </fieldset>
         <fieldset className="cv-options" disabled={running}>
           <legend>바꿀 파일</legend>
-          {SOURCES.map((src) => (
-            <label key={src.key} title={src.key === target.key ? `${target.label}로 바꿀 때는 ${src.label} 파일은 바꾸지 않습니다` : undefined}>
-              <input
-                type="checkbox"
-                name="sources"
-                value={src.key}
-                checked={src.key !== target.key && settings.sources.includes(src.key)}
-                disabled={src.key === target.key}
-                onChange={() => toggleSource(src.key)}
-              />
-              {src.label}
-            </label>
-          ))}
+          {SOURCES.map((src) =>
+            src.key === "jpg" && target.key === "jpg" ? (
+              // JPG를 JPG로: 품질만 바꿔 원본 자리에 다시 저장한다 (2026-12-02). 설정은 바꿀 파일의 형식과 따로 둔다(formats.js directionOf)
+              <label key={src.key} title={source?.picked ? "폴더를 골랐을 때만 됩니다 (원본을 그 폴더 안의 원본 폴더로 옮겨야 해서)" : "JPG를 고른 품질로 다시 저장해 원본 자리에 같은 이름으로 둡니다"}>
+                <input
+                  type="checkbox"
+                  name="sources"
+                  value={src.key}
+                  checked={sameJpg}
+                  disabled={Boolean(source?.picked)}
+                  onChange={() => changeSettings({ sameJpg: !settings.sameJpg })}
+                />
+                JPG (품질만 바꾸기)
+              </label>
+            ) : (
+              <label key={src.key} title={src.key === target.key ? `${target.label}로 바꿀 때는 ${src.label} 파일은 바꾸지 않습니다` : undefined}>
+                <input
+                  type="checkbox"
+                  name="sources"
+                  value={src.key}
+                  checked={src.key !== target.key && settings.sources.includes(src.key)}
+                  disabled={src.key === target.key}
+                  onChange={() => toggleSource(src.key)}
+                />
+                {src.label}
+              </label>
+            ),
+          )}
         </fieldset>
+        {target.key === "jpg" && (sameJpg || (settings.sameJpg && source?.picked)) && (
+          <p className="cv-hint">
+            {source?.picked
+              ? "JPG 품질만 바꾸기는 폴더를 골랐을 때만 됩니다. 원본을 그 폴더 안의 \"원본\" 폴더로 옮겨야 하는데, 파일을 직접 고르면 그 폴더에 쓸 권한이 없습니다."
+              : `JPG는 고른 품질로 다시 저장해 원본 자리에 같은 이름으로 둡니다. 원본은 지우지 않고 그 폴더 안의 "원본" 폴더로 옮깁니다. 다시 저장할 때마다 화질이 조금씩 줄고, 원본보다 높은 품질로 저장하면 파일이 커집니다. 찍은 날짜 같은 EXIF는 옮기지 않습니다.`}
+          </p>
+        )}
         {target.quality && (
           <>
             <fieldset className="cv-options" disabled={running}>
@@ -855,6 +917,10 @@ export default function App() {
         <h2>알아 둘 것</h2>
         <ul>
           <li>바꾼 파일은 원본과 같은 폴더에 같은 이름으로 저장합니다(x.png → x.jpg). 원본은 지우지 않습니다.</li>
+          <li>
+            JPG로 바꿀 때 바꿀 파일의 "JPG (품질만 바꾸기)"를 켜면 JPG도 고른 품질로 다시 저장합니다(폴더를 골랐을 때만). 같은 이름으로 원본
+            자리에 저장하고 원본은 그 폴더 안의 "원본" 폴더로 옮깁니다. 다 고친 사진의 용량을 줄일 때 씁니다.
+          </li>
           <li>
             만들 수 있는 형식은 JPG·PNG·WebP이고, 바꿀 수 있는 파일은 PNG·JPG·WebP·GIF·BMP·AVIF입니다. 아이폰 사진(HEIC)은 크롬이
             열지 못해 바꿀 수 없습니다. 움직이는 GIF·WebP는 첫 장면만 바뀝니다.

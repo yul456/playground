@@ -12,7 +12,8 @@ export const EVERY_MAX = 600;
 // 한 영상에서 자동으로 뽑는 장면은 이만큼까지 (그림이 너무 많으면 고르기 어렵고 메모리도 많이 쓴다)
 export const MAX_FRAMES = 200;
 
-export const DEFAULT_SETTINGS = { mode: "scenes", amount: "normal", every: 5, format: "jpg", quality: DEFAULT_JPG_QUALITY };
+// 저장 형식의 기본은 2026-12-02부터 PNG (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+export const DEFAULT_SETTINGS = { mode: "scenes", amount: "normal", every: 5, format: "png", quality: DEFAULT_JPG_QUALITY };
 
 export function readSettings(saved) {
   const value = { ...DEFAULT_SETTINGS, ...(saved && typeof saved === "object" ? saved : {}) };

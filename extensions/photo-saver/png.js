@@ -61,13 +61,15 @@ function header(width, height) {
 }
 
 // sink: { write(bytes), close(), abort() } (모두 Promise). 머리(시그니처·IHDR)를 쓴 뒤 인코더를 돌려준다.
+// extra: 머리 뒤에 넣을 조각들(길이·이름·CRC까지 다 만든 것. 색 정보 iCCP 등)
 // writeRows로 위에서부터 height줄을 다 넣고 finish를 부른다. 중간에 그만두면 abort를 부른다
-export async function openPng(width, height, sink) {
+export async function openPng(width, height, sink, extra = []) {
   const valid = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
   if (!valid(width) || !valid(height)) throw new RangeError(`PNG 크기가 맞지 않습니다: ${width}×${height}`);
 
-  await sink.write(concat([SIGNATURE, chunk("IHDR", header(width, height))]));
-  let written = SIGNATURE.length + 25;
+  const head = concat([SIGNATURE, chunk("IHDR", header(width, height)), ...extra]);
+  await sink.write(head);
+  let written = head.length;
   const stride = width * 3;
   // 바로 위 줄과 지금 줄(RGB). 맨 첫 줄의 위 줄은 PNG 규칙대로 0으로 본다
   let prev = new Uint8Array(stride);

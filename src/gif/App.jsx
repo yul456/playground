@@ -9,20 +9,24 @@ import { fitRegion, frameDelay, frameTimes, GifWriter, outputSize } from "./gifE
 const STORAGE_KEY = "playground.gif.v1";
 // 폭(px). 0은 원본 그대로. 영상보다 크게 키우지는 않는다
 const WIDTHS = [320, 480, 640, 0];
-const DEFAULT_WIDTH = 480;
+// 폭은 원본(0), 초당 장수는 20장이 2026-12-02부터 기본 (2026-12-02 사용자가 기본값 고르기 페이지에서 골랐다)
+const DEFAULT_WIDTH = 0;
 // 초당 장수
 const RATES = [5, 10, 15, 20];
-const DEFAULT_RATE = 10;
+const DEFAULT_RATE = 20;
 // 화질: 앞 장과 채널마다 이만큼까지 다른 화소는 같은 것으로 보고 다시 담지 않는다 (gifEncode.js의 tolerance)
 const QUALITIES = [
   { key: "high", label: "좋게", tolerance: 3, hint: "작은 변화도 담습니다. 용량이 가장 큽니다." },
   { key: "normal", label: "보통", tolerance: 8, hint: "눈에 잘 띄지 않는 변화는 담지 않아 용량이 줄어듭니다." },
   { key: "small", label: "작게", tolerance: 16, hint: "용량이 가장 작습니다. 천천히 바뀌는 곳이 뚝뚝 끊겨 보일 수 있습니다." },
 ];
-const DEFAULT_QUALITY = "normal";
+// 2026-12-02부터 기본은 "좋게": 사용자가 화질 관련 기본값은 모두 가장 좋은 것으로 정했다 (전에는 "보통")
+const DEFAULT_QUALITY = "high";
 // 배속 (2026-12-01): 영상의 구간을 이만큼 빠르게(1보다 작으면 느리게) 담는다. 초당 장수는 그대로이고 영상에서 뽑는 간격이 달라진다
 const SPEEDS = [0.5, 1, 1.5, 2, 4];
 const DEFAULT_SPEED = 1;
+// 색 띠 줄이기는 2026-12-02부터 켬이 기본 (사용자 규칙: 이미지는 가능하면 품질을 떨어트리지 않는 쪽)
+const DEFAULT_DITHER = true;
 // 처음 잡아 두는 구간 길이(초)와, 만들 수 있는 가장 많은 장수·화소 수(장수 × 폭 × 높이)
 const FIRST_LENGTH = 5;
 const MAX_FRAMES = 600;
@@ -33,7 +37,7 @@ const BIG_FILE = 20 * 1024 * 1024;
 // 설정: { width(WIDTHS), rate(RATES), quality(QUALITIES의 key), dither: 색 띠 줄이기, speed(SPEEDS) }
 // 담을 영역(화면의 일부)은 영상마다 달라서 저장하지 않는다
 function loadSettings() {
-  const settings = { width: DEFAULT_WIDTH, rate: DEFAULT_RATE, quality: DEFAULT_QUALITY, dither: false, speed: DEFAULT_SPEED };
+  const settings = { width: DEFAULT_WIDTH, rate: DEFAULT_RATE, quality: DEFAULT_QUALITY, dither: DEFAULT_DITHER, speed: DEFAULT_SPEED };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (WIDTHS.includes(saved?.width)) settings.width = saved.width;
