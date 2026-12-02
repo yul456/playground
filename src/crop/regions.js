@@ -395,6 +395,12 @@ export function snapEdge({ width, height, data }, side, at, crop, radius, { oute
   return best;
 }
 
+// 누르기에서 선의 안쪽 끝으로 볼 때 그 경계에서 바뀌는 곳의 몫 (말풍선이 가린 곳은 바뀌지 않는다)
+const LINE_PART = 0.1;
+// 선이 줄 길이의 이만큼 넘게 걸쳐 있어야 한다: 경계에서 색이 바뀌고 선 가운데 줄이 선 색인 자리의 처음부터 끝까지
+// (말풍선이 가운데를 가려도 선은 양 끝에 보인다)
+const LINE_EXTENT = 0.9;
+
 // 이만큼(줄) 안의 띠까지 선으로 본다. 더 두꺼운 띠(액자의 넓은 매트 등)는 한 영역이라 양쪽 경계에 모두 붙는다
 const LINE_MAX = 24;
 // 선의 처음과 끝 줄의 평균 색이 이만큼 안이면 한 가지 색의 띠(선)로 본다
@@ -416,10 +422,15 @@ function lineColor({ width, data }, horizontal, at, from, to) {
 // 흐린 경계(이어진 세 줄까지)를 지나, 바뀌지 않는 줄을 하나 이상 건너 LINE_MAX 안에 또 경계가 있고 그 사이 띠의 처음과 끝 색이 같으면 그렇다.
 // 1px 선은 두 경계가 붙어 있어 흐린 경계로 본다(전처럼 선을 잘라 내는 쪽에 붙는다)
 function lineOuter(image, horizontal, b, keep, from, to, strength) {
+  return lineEnd(image, horizontal, b, keep, from, to, strength) > 0;
+}
+
+// lineOuter와 같은 것을 보고, 선이면 그 반대쪽 끝(남길 쪽 경계), 아니면 0
+function lineEnd(image, horizontal, b, keep, from, to, strength) {
   const size = horizontal ? image.height : image.width;
   let end = b;
   for (let n = 0; n < 3 && strength(end + keep) > 0; n++) end += keep;
-  if (strength(end + keep) > 0) return false;
+  if (strength(end + keep) > 0) return 0;
   for (let c = end + keep; Math.abs(c - b) <= LINE_MAX && c >= 1 && c <= size - 1; c += keep) {
     if (strength(c) <= 0) continue;
     // 띠의 줄: keep이 1이면 end … c − 1, −1이면 c … end − 1
@@ -432,9 +443,9 @@ function lineOuter(image, horizontal, b, keep, from, to, strength) {
     }
     const a = lineColor(image, horizontal, first, from, to);
     const z = lineColor(image, horizontal, last, from, to);
-    return Math.max(...a.map((v, k) => Math.abs(v - z[k]))) <= LINE_SAME;
+    return Math.max(...a.map((v, k) => Math.abs(v - z[k]))) <= LINE_SAME ? c : 0;
   }
-  return false;
+  return 0;
 }
 
 // 경계 b(b − 1과 b 사이)에서 색이 EDGE 넘게 바뀌는 화소의 몫. horizontal이면 가로 경계(줄 b − 1과 b)를 [from, to) 칸에서,
@@ -558,33 +569,71 @@ export function fitStraight(image, x, y) {
   let rect = { x0: 0, y0: 0, x1: width, y1: height };
   // 흐린 경계(두세 줄에 걸쳐 바뀜)면 안쪽(dir) 끝까지 간다. 끌 때(snapEdge)와 같다. 웹툰 칸의 테두리 안쪽 흐린 줄(163)이 남았다
   // (2026-12-02 사용자가 보낸 사진: 끌면 186, 누르면 185). 누른 곳(at)은 넘지 않는다
+  // 경계 b에서 dir 쪽으로 그은 선이 있으면 그 반대쪽 끝, 없으면 0. 끌 때의 선 찾기(lineEnd)에 더해, b에서 색이 바뀌는 자리마다 선 가운데 줄의
+  // 색이 고르게(80%가 그 가운데 값과 LINE_SAME 안) 같아야 한다. lineEnd는 줄 평균 색만 견주어서, 사진 모음에서 오른쪽 두 사진 사이의 흰 틈(16줄)이
+  // 줄 전체로는 선처럼 보였다(왼쪽 큰 사진의 줄들이 평균을 비슷하게 만든다)
+  const lineFrom = (horizontal, b, dir, from, to) => {
+    const c = lineEnd(image, horizontal, b, dir, from, to, (at) => snapScore(image, horizontal, at, from, to));
+    if (!c) return 0;
+    const { width, data } = image;
+    const mid = Math.floor((b + c - 1) / 2);
+    const at = [];
+    const ks = [];
+    for (let k = from; k < to; k++) {
+      const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
+      const j = horizontal ? i - width * 4 : i - 4;
+      if (Math.abs(data[i] - data[j]) > EDGE || Math.abs(data[i + 1] - data[j + 1]) > EDGE || Math.abs(data[i + 2] - data[j + 2]) > EDGE) {
+        at.push(horizontal ? (mid * width + k) * 4 : (k * width + mid) * 4);
+        ks.push(k);
+      }
+    }
+    if (!at.length) return 0;
+    // 선 색은 가운데 값(평균이면 말풍선의 흰 곳이 섞여 검은 선과도 멀어진다)
+    const color = [0, 1, 2].map((ch) => at.map((i) => data[i + ch]).sort((a, z) => a - z)[at.length >> 1]);
+    const even = ks.filter((k, n) => near(data, at[n], color, LINE_SAME));
+    if (even.length < at.length * 0.8) return 0;
+    return (even[even.length - 1] - even[0] + 1) / (to - from) >= LINE_EXTENT ? c : 0;
+  };
+  // 찾은 경계가 누른 쪽(dir)에 그은 선의 바깥쪽 끝이면 그 선의 안쪽 끝으로 간다. 선 안쪽 사진이 어두우면 안쪽 끝은 약해서(바뀌는 곳이 적어)
+  // 누른 곳에서 바깥으로 찾을 때 지나치고 선의 바깥쪽 끝에서 멈췄다(2026-12-03, 어두운 바탕의 웹툰 칸 그림: 위 201, 끌면 206)
   const blurIn = (horizontal, b, dir, at, from, to) => {
+    const c = lineFrom(horizontal, b, dir, from, to);
+    if (c && (dir > 0 ? c <= at : c > at + 1)) b = c;
     for (let k = 0; k < 3 && (dir > 0 ? b + dir <= at : b + dir > at + 1) && snapScore(image, horizontal, b + dir, from, to) > 0; k++) b += dir;
     return b;
+  };
+  // 경계: 줄 길이의 need 넘게 바뀌거나, 그 줄이 누른 곳 반대쪽(away)에 그은 선의 안쪽 끝이면(바뀌는 곳이 LINE_PART 넘게이고 줄의 양 끝 가까이까지
+// 걸쳐 있고(LINE_EXTENT. 표지판 팔각형의 곧은 변, 표 칸 안의 글자 네모, 사진 속 능선은 줄의 일부에만 있다), 끌 때의
+  // 선 바깥쪽 찾기(lineOuter)로 그 너머에 고른 띠와 반대쪽 끝이 있으면). 웹툰 칸의 위 테두리에 말풍선이 걸쳐 테두리가 절반 넘게 가려지면
+  // 누르기가 위 테두리를 찾지 못하고 그림 끝이나 테두리 바깥쪽까지 잡혔다(2026-12-03, 만든 웹툰 칸 그림. 끌 때는 붙었다)
+  const edgeAt = (horizontal, b, away, from, to, need) => {
+    if (straightShare(image, horizontal, b, from, to) >= need) return true;
+    if (edgeShare(image, horizontal, b, from, to) < LINE_PART) return false;
+    return snapScore(image, horizontal, b, from, to) > 0 && lineFrom(horizontal, b, away, from, to) > 0;
   };
   for (let pass = 0; pass < 3; pass++) {
     const need = pass === 0 ? EDGE_SHARE : 0.8;
     const next = { ...rect };
     for (let b = x; b > rect.x0; b--) {
-      if (straightShare(image, false, b, rect.y0, rect.y1) >= need) {
+      if (edgeAt(false, b, -1, rect.y0, rect.y1, need)) {
         next.x0 = blurIn(false, b, 1, x, rect.y0, rect.y1);
         break;
       }
     }
     for (let b = x + 1; b < rect.x1; b++) {
-      if (straightShare(image, false, b, rect.y0, rect.y1) >= need) {
+      if (edgeAt(false, b, 1, rect.y0, rect.y1, need)) {
         next.x1 = blurIn(false, b, -1, x, rect.y0, rect.y1);
         break;
       }
     }
     for (let b = y; b > rect.y0; b--) {
-      if (straightShare(image, true, b, rect.x0, rect.x1) >= need) {
+      if (edgeAt(true, b, -1, rect.x0, rect.x1, need)) {
         next.y0 = blurIn(true, b, 1, y, rect.x0, rect.x1);
         break;
       }
     }
     for (let b = y + 1; b < rect.y1; b++) {
-      if (straightShare(image, true, b, rect.x0, rect.x1) >= need) {
+      if (edgeAt(true, b, 1, rect.x0, rect.x1, need)) {
         next.y1 = blurIn(true, b, -1, y, rect.x0, rect.x1);
         break;
       }
