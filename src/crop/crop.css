@@ -12,6 +12,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .cr-notice, .cr-warn { color: #d97706; }
 p.cr-notice { margin: 10px 0 0; }
 .cr-ok { color: #16a34a; }
+.cr-bad { color: #dc2626; font-weight: 600; }
+.cr-borders { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 10px 0 0; font-size: 0.92rem; }
 .cr-error { color: #dc2626; }
 .cr-page input[type="checkbox"], .cr-page input[type="radio"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .cr-page input[type="number"], .cr-page input[type="text"] {

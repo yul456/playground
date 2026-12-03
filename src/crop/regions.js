@@ -559,6 +559,32 @@ function innerRect(image, x, y, rect) {
   return best ? { x0: best.x0, x1: best.x1, y0: best.y0, y1: best.y1 } : rect;
 }
 
+// 경계 b에서 dir 쪽으로 그은 선이 있으면 그 반대쪽 끝, 없으면 0. 끌 때의 선 찾기(lineEnd)에 더해, b에서 색이 바뀌는 자리마다 선 가운데 줄의
+// 색이 고르게(80%가 그 가운데 값과 LINE_SAME 안) 같아야 한다. lineEnd는 줄 평균 색만 견주어서, 사진 모음에서 오른쪽 두 사진 사이의 흰 틈(16줄)이
+// 줄 전체로는 선처럼 보였다(왼쪽 큰 사진의 줄들이 평균을 비슷하게 만든다)
+function lineFrom(image, horizontal, b, dir, from, to) {
+  const c = lineEnd(image, horizontal, b, dir, from, to, (at) => snapScore(image, horizontal, at, from, to));
+  if (!c) return 0;
+  const { width, data } = image;
+  const mid = Math.floor((b + c - 1) / 2);
+  const at = [];
+  const ks = [];
+  for (let k = from; k < to; k++) {
+    const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
+    const j = horizontal ? i - width * 4 : i - 4;
+    if (Math.abs(data[i] - data[j]) > EDGE || Math.abs(data[i + 1] - data[j + 1]) > EDGE || Math.abs(data[i + 2] - data[j + 2]) > EDGE) {
+      at.push(horizontal ? (mid * width + k) * 4 : (k * width + mid) * 4);
+      ks.push(k);
+    }
+  }
+  if (!at.length) return 0;
+  // 선 색은 가운데 값(평균이면 말풍선의 흰 곳이 섞여 검은 선과도 멀어진다)
+  const color = [0, 1, 2].map((ch) => at.map((i) => data[i + ch]).sort((a, z) => a - z)[at.length >> 1]);
+  const even = ks.filter((k, n) => near(data, at[n], color, LINE_SAME));
+  if (even.length < at.length * 0.8) return 0;
+  return (even[even.length - 1] - even[0] + 1) / (to - from) >= LINE_EXTENT ? c : 0;
+}
+
 // 누른 곳 (x, y)를 둘러싼 직선 경계 안쪽. 네 쪽으로 가장 가까운 경계(없으면 그림 끝)까지를 남긴다.
 // 처음에는 그림 전체 길이로 재서 절반 이상 바뀌는 줄을 찾고, 찾은 네모 안에서 한 번 더 찾을 때는 네모 길이의 80% 넘게 바뀌어야
 // 경계로 본다 (네모 안의 글자 띠 같은 짧은 줄에 걸리지 않게). 누른 곳에서 바깥쪽으로 찾으므로 두세 줄에 걸친 흐린 경계는 안쪽 끝에서 멈춘다.
@@ -569,35 +595,10 @@ export function fitStraight(image, x, y) {
   let rect = { x0: 0, y0: 0, x1: width, y1: height };
   // 흐린 경계(두세 줄에 걸쳐 바뀜)면 안쪽(dir) 끝까지 간다. 끌 때(snapEdge)와 같다. 웹툰 칸의 테두리 안쪽 흐린 줄(163)이 남았다
   // (2026-12-02 사용자가 보낸 사진: 끌면 186, 누르면 185). 누른 곳(at)은 넘지 않는다
-  // 경계 b에서 dir 쪽으로 그은 선이 있으면 그 반대쪽 끝, 없으면 0. 끌 때의 선 찾기(lineEnd)에 더해, b에서 색이 바뀌는 자리마다 선 가운데 줄의
-  // 색이 고르게(80%가 그 가운데 값과 LINE_SAME 안) 같아야 한다. lineEnd는 줄 평균 색만 견주어서, 사진 모음에서 오른쪽 두 사진 사이의 흰 틈(16줄)이
-  // 줄 전체로는 선처럼 보였다(왼쪽 큰 사진의 줄들이 평균을 비슷하게 만든다)
-  const lineFrom = (horizontal, b, dir, from, to) => {
-    const c = lineEnd(image, horizontal, b, dir, from, to, (at) => snapScore(image, horizontal, at, from, to));
-    if (!c) return 0;
-    const { width, data } = image;
-    const mid = Math.floor((b + c - 1) / 2);
-    const at = [];
-    const ks = [];
-    for (let k = from; k < to; k++) {
-      const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
-      const j = horizontal ? i - width * 4 : i - 4;
-      if (Math.abs(data[i] - data[j]) > EDGE || Math.abs(data[i + 1] - data[j + 1]) > EDGE || Math.abs(data[i + 2] - data[j + 2]) > EDGE) {
-        at.push(horizontal ? (mid * width + k) * 4 : (k * width + mid) * 4);
-        ks.push(k);
-      }
-    }
-    if (!at.length) return 0;
-    // 선 색은 가운데 값(평균이면 말풍선의 흰 곳이 섞여 검은 선과도 멀어진다)
-    const color = [0, 1, 2].map((ch) => at.map((i) => data[i + ch]).sort((a, z) => a - z)[at.length >> 1]);
-    const even = ks.filter((k, n) => near(data, at[n], color, LINE_SAME));
-    if (even.length < at.length * 0.8) return 0;
-    return (even[even.length - 1] - even[0] + 1) / (to - from) >= LINE_EXTENT ? c : 0;
-  };
   // 찾은 경계가 누른 쪽(dir)에 그은 선의 바깥쪽 끝이면 그 선의 안쪽 끝으로 간다. 선 안쪽 사진이 어두우면 안쪽 끝은 약해서(바뀌는 곳이 적어)
   // 누른 곳에서 바깥으로 찾을 때 지나치고 선의 바깥쪽 끝에서 멈췄다(2026-12-03, 어두운 바탕의 웹툰 칸 그림: 위 201, 끌면 206)
   const blurIn = (horizontal, b, dir, at, from, to) => {
-    const c = lineFrom(horizontal, b, dir, from, to);
+    const c = lineFrom(image, horizontal, b, dir, from, to);
     if (c && (dir > 0 ? c <= at : c > at + 1)) b = c;
     for (let k = 0; k < 3 && (dir > 0 ? b + dir <= at : b + dir > at + 1) && snapScore(image, horizontal, b + dir, from, to) > 0; k++) b += dir;
     return b;
@@ -609,7 +610,7 @@ export function fitStraight(image, x, y) {
   const edgeAt = (horizontal, b, away, from, to, need) => {
     if (straightShare(image, horizontal, b, from, to) >= need) return true;
     if (edgeShare(image, horizontal, b, from, to) < LINE_PART) return false;
-    return snapScore(image, horizontal, b, from, to) > 0 && lineFrom(horizontal, b, away, from, to) > 0;
+    return snapScore(image, horizontal, b, from, to) > 0 && lineFrom(image, horizontal, b, away, from, to) > 0;
   };
   for (let pass = 0; pass < 3; pass++) {
     const need = pass === 0 ? EDGE_SHARE : 0.8;
@@ -840,4 +841,78 @@ export function fitAt(image, x, y, { inside = false } = {}) {
     }
   }
   return fitFrame(image, x, y) ?? fitStraight(image, x, y) ?? flatCrop;
+}
+
+// 자를 곳의 변마다 테두리 선과 어떻게 놓였는지 (2026-12-03 사용자 요청: 자른 곳이 테두리 안쪽인지 확대 칸을 보며 눈으로 가리기 힘들다).
+// { top, bottom, left, right }: 변마다 null(가까이에 테두리 선이 없거나 모름) 또는 { state, rows, fix }.
+//   state: inside(선 바로 안쪽에서 잘렸다) · left(선이 통째로 남았다) · cross(자른 줄이 선을 지나 선 일부가 남았다)
+//   rows: 남은 선(흐린 줄 포함)의 줄 수, fix: 선 안쪽으로 당긴 그 변의 자를 곳 값 (left·cross일 때),
+//   cut: 선 안쪽 끝에서 사진을 더 잘라 낸 줄 수 (inside일 때. 선 바깥 INSIDE_FAR줄 안에 선이 있을 때만 안다)
+// 선은 누르기가 쓰는 선 찾기(lineFrom: 끌 때의 선 찾기에 더해 줄 길이의 90% 넘게 걸치고 색이 고른 것)로 본다. 사진 속 무늬를 선으로 보지 않게
+// 엄하게 본 것이라, 선이 거의 다 가려졌거나 선 안쪽이 선과 같은 색이면 null이다
+const INSIDE_FAR = 12;
+export function borderState(image, crop) {
+  const { width, height } = image;
+  const out = {};
+  for (const side of ["top", "bottom", "left", "right"]) {
+    const horizontal = side === "top" || side === "bottom";
+    const size = horizontal ? height : width;
+    const inward = side === "top" || side === "left" ? 1 : -1;
+    // 남길 곳이 시작하는(끝나는) 경계: 위·왼쪽은 남길 첫 줄, 아래·오른쪽은 잘라 낼 첫 줄
+    const e = side === "top" ? crop.top : side === "bottom" ? height - crop.bottom : side === "left" ? crop.left : width - crop.right;
+    const from = horizontal ? crop.left : crop.top;
+    const to = horizontal ? width - crop.right : height - crop.bottom;
+    out[side] = null;
+    if (to - from < 16 || (horizontal ? height - crop.top - crop.bottom : width - crop.left - crop.right) < 16) continue;
+    const strength = (b) => snapScore(image, horizontal, b, from, to);
+    // e 가까이의 선을 찾는다: 경계마다 그것이 선의 안쪽 끝(선이 바깥쪽에)인지 바깥쪽 끝(선이 안쪽에)인지 본다. 어두운 바탕이면 안쪽 끝이
+    // 약해 안쪽 끝으로는 못 찾을 때가 있다(만든 웹툰 칸 5·9). 선은 { outer, inner }: 바깥쪽 끝과 안쪽 끝(흐린 줄 다음) 경계
+    let best = null;
+    for (let k = -(INSIDE_FAR + LINE_MAX + 3); k <= LINE_MAX + 3; k++) {
+      const b = e + inward * k;
+      if (b < 1 || b > size - 1 || strength(b) <= 0) continue;
+      let line = null;
+      const outerAt = lineFrom(image, horizontal, b, -inward, from, to);
+      if (outerAt) line = { outer: outerAt, inner: b };
+      else {
+        const innerAt = lineFrom(image, horizontal, b, inward, from, to);
+        if (innerAt) line = { outer: b, inner: innerAt };
+      }
+      if (!line) continue;
+      for (let n = 0; n < 3 && strength(line.inner + inward) > 0; n++) line.inner += inward;
+      // e에서 선(바깥쪽 끝 ~ 안쪽 끝)까지의 거리. e가 선 안이면 0
+      const lo = Math.min(line.outer, line.inner);
+      const hi = Math.max(line.outer, line.inner);
+      line.gap = e < lo ? lo - e : e > hi ? e - hi : 0;
+      if (!best || line.gap < best.gap) best = line;
+      if (best.gap === 0) break;
+    }
+    if (!best) continue;
+    const kept = (best.inner - e) * inward;
+    if (kept <= 0) {
+      // 선이 INSIDE_FAR줄보다 멀리 바깥이면 이 변과는 상관없는 선으로 본다
+      if (-kept <= INSIDE_FAR) out[side] = { state: "inside", rows: 0, cut: -kept };
+      continue;
+    }
+    out[side] = {
+      state: (best.outer - e) * inward >= 0 ? "left" : "cross",
+      rows: kept,
+      fix: side === "top" || side === "left" ? best.inner : size - best.inner,
+    };
+  }
+  return out;
+}
+
+// 테두리 선이 남은 변(left·cross)을 그 선 안쪽으로 당긴 자를 곳. 당길 변이 없으면 null.
+// 겹친 테두리처럼 당긴 뒤 또 선이 남으면 네 번까지 되풀이한다
+export function trimBorders(image, crop) {
+  let next = crop;
+  for (let round = 0; round < 4; round++) {
+    const state = borderState(image, next);
+    const sides = Object.entries(state).filter(([, s]) => s && s.fix !== undefined);
+    if (!sides.length) break;
+    next = { ...next };
+    for (const [side, s] of sides) next[side] = s.fix;
+  }
+  return next === crop ? null : next;
 }

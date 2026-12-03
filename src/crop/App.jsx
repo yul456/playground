@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { download } from "../shared/download.js";
 import { compareNames, comparePaths, isHeldFolder, isSkippedFolder, partRange } from "../shared/fileNames.js";
 import { fileSize, number } from "../shared/format.js";
@@ -30,7 +30,7 @@ import {
   WEBP_QUALITIES,
   ZERO,
 } from "./rules.js";
-import { fitAt, trimMargins } from "./regions.js";
+import { borderState, fitAt, trimBorders, trimMargins } from "./regions.js";
 import Thumb from "./Thumb.jsx";
 import {
   WRITE_BLOCKED_NOTE,
@@ -622,6 +622,21 @@ export default function App() {
     setEditorNote(`${what}에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).`);
   }
 
+  // 테두리 선이 남은 변(통째로 남거나 걸친 변)을 선 안쪽으로 당긴다 (regions.js의 trimBorders, 2026-12-03 사용자 요청)
+  async function trimBorderLines() {
+    const photo = current;
+    if (!photo?.size) return;
+    const image = await imageOf(photo).catch(() => null);
+    if (!image || currentRef.current?.id !== photo.id) return;
+    const found = trimBorders(image, crop);
+    if (!found) {
+      setEditorNote("남은 테두리 선이 없습니다.");
+      return;
+    }
+    changeCropRef.current(found);
+    setEditorNote("남은 테두리 선을 빼고 선 안쪽에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).");
+  }
+
   // 둘레의 바탕색 여백을 걷어 낸다
   async function trimEdges() {
     const photo = current;
@@ -995,6 +1010,13 @@ export default function App() {
   // 고치고 있는 사진의 자를 곳들과 지금 고치는 곳
   const regions = current?.size ? regionsOf(current) : [ZERO];
   const crop = regions[regionAt] ?? ZERO;
+  // 변마다 테두리 선과 어떻게 놓였는지 (화소를 읽은 사진만. 고칠 때마다 다시 잰다, 1080×2050 사진에서 5ms쯤)
+  const borders = useMemo(
+    () => (pixels && current?.size && pixels.width === current.size.width && pixels.height === current.size.height ? borderState(pixels, crop) : null),
+    [pixels, crop, current?.size],
+  );
+  const borderSides = borders ? SIDES.filter((side) => borders[side]) : [];
+  const leftover = borderSides.filter((side) => borders[side].state !== "inside");
   const groupCount = current?.size ? usable.filter((p) => keyOf(p) === keyOf(current)).length : 0;
   const left = current?.size ? croppedSize(current.size.width, current.size.height, crop) : null;
 
@@ -1311,7 +1333,31 @@ export default function App() {
                 label={current.name}
                 keyRef={arrowKeyRef}
                 snapOuter={settings.snapOuter}
+                warnSides={leftover}
               />
+              {/* 사진 아래에 둔다: 위에 두면 테두리 줄이 생기고 없어질 때마다 사진이 위아래로 밀려 끄는 중에 줄이 마우스 밑에서 움직였다 */}
+              {borderSides.length > 0 && (
+                <div className="cr-borders">
+                  <span className="cr-muted">테두리</span>
+                  {borderSides.map((side) => {
+                    const b = borders[side];
+                    const text =
+                      b.state === "inside"
+                        ? `선 안쪽${b.cut ? ` (선에서 ${number(b.cut)}줄 더 잘림)` : ""}`
+                        : b.state === "left"
+                          ? `선 ${number(b.rows)}줄 남음`
+                          : `선에 걸침 (${number(b.rows)}줄 남음)`;
+                    return (
+                      <span key={side} className={b.state === "inside" ? "cr-ok" : "cr-bad"}>
+                        {SIDE_LABELS[side]} {b.state === "inside" ? "✓" : "!"} {text}
+                      </span>
+                    );
+                  })}
+                  <button type="button" className="secondary" onClick={trimBorderLines} disabled={!leftover.length} title="테두리 선이 남은 변을 그 선 안쪽으로 당깁니다">
+                    남은 테두리 빼기
+                  </button>
+                </div>
+              )}
               <p className="cr-size">
                 {number(current.size.width)}×{number(current.size.height)} → <strong>{number(left.width)}×{number(left.height)}px</strong>
               </p>
@@ -1319,7 +1365,9 @@ export default function App() {
                 사진을 누르면 누른 곳을 둘러싼 직선 경계(테두리, 사진과 사진이 만나는 줄 등) 안쪽만 남기고, 테두리와 그 흐린 가장자리는
                 깔끔하게 잘라 냅니다. 테두리가 여러 겹이면 누른 곳에 따라 몇째 겹까지 남길지 정해집니다. 테두리 선을 Alt를 누른 채 누르면 그
                 선의 안쪽만 남깁니다(사진이 테두리에 바로 붙어 있을 때). 자를 줄을 끌면 가까운 직선 경계에 붙습니다(초록색, Alt를 누르면 붙지
-                않음). 테두리 선은 안쪽 경계에만 붙어 선이 잘려 나갑니다("선 바깥쪽에도 붙기"를 켜면 바깥쪽에도 붙습니다).
+                않음). 테두리 선은 안쪽 경계에만 붙어 선이 잘려 나갑니다("선 바깥쪽에도 붙기"를 켜면 바깥쪽에도 붙습니다). 자를 줄 가까이에
+                테두리 선이 있으면 사진 아래에 변마다 선 안쪽인지(✓) 선이 남았는지(!) 적고, 선이 남은 줄은 빨간색으로 보입니다. "남은 테두리
+                빼기"를 누르면 선이 남은 변을 선 안쪽으로 당깁니다.
               </p>
               <p className="cr-hint">
                 자를 줄(밝은 곳의 테두리)을 끌어 옮기고, 네모 안을 끌면 크기 그대로 네모를 옮기고, 네모 밖에서 끌면 새로 그립니다(네모 안에서

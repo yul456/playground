@@ -19,12 +19,14 @@ const CURSORS = { top: "ns-resize", bottom: "ns-resize", left: "ew-resize", righ
 // 이 거리(CSS px) 안의 직선 경계에 붙는다
 const SNAP = 10;
 const SNAPPED = "#16a34a";
+// 테두리 선이 남은 줄 (warnSides, App.jsx의 borderState)
+const WARN = "#dc2626";
 
 // onChange(crop, kind): kind는 되돌리기 단위를 정한다 (live: 끄는 중, key: 화살표 키). 끌기를 시작하면 onBegin()을 한 번 부른다.
 // 한 사진에서 여러 곳을 자를 때(2026-12-01): crop은 지금 고치는 곳이고, others는 다른 곳들 [{ crop, n: 몇 번 곳 }](점선으로 보이기만 한다),
 // number는 지금 고치는 곳의 번호다 (한 곳뿐이면 null)
 // fitWidth(2026-12-01): 사진을 칸 폭에 맞춰 크게 보이고 칸 안에서 위아래로 스크롤한다 (세로로 긴 사진. 아니면 화면 높이에도 맞춘다)
-export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null, fitWidth = false, keyRef = null, snapOuter = true }) {
+export default function Editor({ bitmap, pixels, width, height, crop, onChange, onBegin, active, onActive, onPick, label, others = [], number = null, fitWidth = false, keyRef = null, snapOuter = true, warnSides = [] }) {
   const stageRef = useRef(null);
   const mainRef = useRef(null);
   const loupeRef = useRef(null);
@@ -132,6 +134,23 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
       }
       ctx.stroke();
     }
+    // 테두리 선이 남은 줄은 빨간색 (고르고 있는 줄이면 그 위에 빨간 점선)
+    const sideLine = (edge) => {
+      ctx.beginPath();
+      if (edge === "top" || edge === "bottom") {
+        const y = edge === "top" ? y0 : y1;
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1, y);
+      } else {
+        const x = edge === "left" ? x0 : x1;
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x, y1);
+      }
+      ctx.stroke();
+    };
+    ctx.strokeStyle = WARN;
+    ctx.lineWidth = 3;
+    for (const edge of warnSides) if (edge !== active && !snapped.includes(edge)) sideLine(edge);
     // 고르고 있는 줄
     ctx.strokeStyle = snapped.includes(active) ? SNAPPED : "#f59e0b";
     ctx.lineWidth = 3;
@@ -146,6 +165,12 @@ export default function Editor({ bitmap, pixels, width, height, crop, onChange, 
       ctx.lineTo(x, y1);
     }
     ctx.stroke();
+    if (warnSides.includes(active) && !snapped.includes(active)) {
+      ctx.strokeStyle = WARN;
+      ctx.setLineDash([8, 8]);
+      sideLine(active);
+      ctx.setLineDash([]);
+    }
     // 줄 가운데의 손잡이
     ctx.fillStyle = "#fff";
     const knob = (x, y) => {
