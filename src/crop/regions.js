@@ -349,6 +349,44 @@ const EDGE_SHARE = 0.5;
 // 경계는 둘레보다 뚜렷해야 한다: 4줄 떨어진 양쪽 줄보다 이만큼 더 많이 바뀌어야 한다 (자글자글한 무늬는 어느 줄이나 많이 바뀌어 경계가 아니다)
 const PROMINENCE = 0.25;
 const AROUND = 4;
+// 또렷한 경계가 반 화소 자리에 있어 두 줄로 나뉜 것도 본다: 두 줄이 같은 쪽으로 한 줄마다 RAMP_STEP 이상, 합쳐 EDGE 넘게 바뀌면
+// (2026-12-03, 반 화소 자리의 옅은 회색 선 #b0b0b0: 흰 바탕 → 선이 255 → 215 → 175로 두 줄에 나뉘어 어느 한 줄도 EDGE를 넘지 않아
+// 선을 찾지 못했다). 한 줄마다 10이면 사진 속 부드러운 경계까지 경계가 되어 사진 시험 11개가 깨졌다
+const RAMP_STEP = 20;
+
+// 화소 i(경계 b의 줄 b)와 j(줄 b − 1) 사이가 두 줄에 나뉜 경계인지 (바로 옆 줄과 EDGE 넘게 다른 것은 부르는 쪽에서 먼저 본다).
+// s: 한 줄 건너의 거리(가로 경계면 폭 × 4, 세로면 4), size: 줄 수. b − 1 → b → b + 1 또는 b − 2 → b − 1 → b가 위처럼 나뉘어 바뀌면 그렇다.
+// 두 줄 가운데 한 줄이 혼자 EDGE를 넘으면 그 줄이 경계이고 다른 줄은 아니다(또렷한 경계 옆의 흐린 꼬리까지 경계가 되면 사진 시험의 자리가
+// 1줄씩 밀렸다). 나뉜 두 줄의 바로 바깥 줄은 거의 그대로여야 한다(고른 색 → 두 줄 → 고른 색. 사진 속 무늬의 두 줄 변화까지 세면
+// 액자 속 사진의 아래 변을 찾기 전에 innerRect가 볼 줄(NESTED_K)이 다 찼다). 사진 속 무늬에도 그런 곳이 꽤 있어(줄마다 24~55px 이어짐)
+// innerRect가 겹친 네모의 변을 고를 때는 나뉜 경계를 보지 않는다(longestRun의 ramps = false)
+// 화소 i와 j의 세 채널 차이 가운데 가장 큰 것
+function maxStep(data, i, j) {
+  const a = Math.abs(data[i] - data[j]);
+  const g = Math.abs(data[i + 1] - data[j + 1]);
+  const z = Math.abs(data[i + 2] - data[j + 2]);
+  return a > g ? (a > z ? a : z) : g > z ? g : z;
+}
+
+function splitEdge(data, i, j, s, b, size) {
+  for (let ch = 0; ch < 3; ch++) {
+    const d = data[i + ch] - data[j + ch];
+    if (d < RAMP_STEP && d > -RAMP_STEP) continue;
+    // b − 1 → b → b + 1
+    if (b - 2 >= 0 && b + 2 <= size - 1) {
+      const n = data[i + s + ch] - data[i + ch];
+      if (n * d > 0 && Math.abs(n) >= RAMP_STEP && Math.abs(n) <= EDGE && Math.abs(d + n) > EDGE &&
+        Math.abs(data[j + ch] - data[j - s + ch]) < RAMP_STEP && Math.abs(data[i + 2 * s + ch] - data[i + s + ch]) < RAMP_STEP) return true;
+    }
+    // b − 2 → b − 1 → b
+    if (b - 3 >= 0 && b + 1 <= size - 1) {
+      const p = data[j + ch] - data[j - s + ch];
+      if (p * d > 0 && Math.abs(p) >= RAMP_STEP && Math.abs(p) <= EDGE && Math.abs(d + p) > EDGE &&
+        Math.abs(data[j - s + ch] - data[j - 2 * s + ch]) < RAMP_STEP && Math.abs(data[i + s + ch] - data[i + ch]) < RAMP_STEP) return true;
+    }
+  }
+  return false;
+}
 
 // 경계 b와 견줄 둘레의 세기: 4줄 떨어진 양쪽(score(b ± AROUND)) 가운데 센 쪽.
 // 다만 센 쪽이 같은 선의 반대쪽 끝이면(둘 사이 가운데 줄은 바뀌지 않고, 반대편 4줄 옆이 더 약하면) 그쪽은 빼고 견준다.
@@ -450,13 +488,15 @@ function lineEnd(image, horizontal, b, keep, from, to, strength) {
 
 // 경계 b(b − 1과 b 사이)에서 색이 EDGE 넘게 바뀌는 화소의 몫. horizontal이면 가로 경계(줄 b − 1과 b)를 [from, to) 칸에서,
 // 아니면 세로 경계(칸 b − 1과 b)를 [from, to) 줄에서 잰다
-export function edgeShare({ width, data }, horizontal, b, from, to) {
+export function edgeShare({ width, height, data }, horizontal, b, from, to) {
   if (to <= from) return 0;
+  const s = horizontal ? width * 4 : 4;
+  const size = horizontal ? height : width;
   let n = 0;
   for (let k = from; k < to; k++) {
     const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
-    const j = horizontal ? i - width * 4 : i - 4;
-    if (Math.abs(data[i] - data[j]) > EDGE || Math.abs(data[i + 1] - data[j + 1]) > EDGE || Math.abs(data[i + 2] - data[j + 2]) > EDGE) n++;
+    const m = maxStep(data, i, i - s);
+    if (m > EDGE || (m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size))) n++;
   }
   return n / (to - from);
 }
@@ -470,15 +510,18 @@ function straightShare(image, horizontal, b, from, to) {
   return share - aroundOf(side, b, share) >= PROMINENCE ? share : 0;
 }
 
-// 경계 b에서 색이 바뀌는 화소가 끊이지 않고 이어진 가장 긴 길이의 몫 (2화소까지 끊긴 것은 이어진 것으로 본다)
-function longestRun({ width, data }, horizontal, b, from, to) {
+// 경계 b에서 색이 바뀌는 화소가 끊이지 않고 이어진 가장 긴 길이의 몫 (2화소까지 끊긴 것은 이어진 것으로 본다).
+// ramps: 두 줄에 나뉜 경계도 볼지 (changed)
+function longestRun({ width, height, data }, horizontal, b, from, to, ramps = true) {
+  const s = horizontal ? width * 4 : 4;
+  const size = horizontal ? height : width;
   let best = 0;
   let run = 0;
   let gap = 0;
   for (let k = from; k < to; k++) {
     const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
-    const j = horizontal ? i - width * 4 : i - 4;
-    if (Math.abs(data[i] - data[j]) > EDGE || Math.abs(data[i + 1] - data[j + 1]) > EDGE || Math.abs(data[i + 2] - data[j + 2]) > EDGE) {
+    const m = maxStep(data, i, i - s);
+    if (m > EDGE || (ramps && m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size))) {
       run += gap + 1;
       gap = 0;
       if (run > best) best = run;
@@ -531,7 +574,7 @@ function innerRect(image, x, y, rect) {
     const to = horizontal ? rect.x1 : rect.y1;
     const found = [];
     for (let b = start; dir < 0 ? b > stop : b < stop; b += dir) {
-      if (longestRun(image, horizontal, b, from, to) * (to - from) >= NESTED_RUN) {
+      if (longestRun(image, horizontal, b, from, to, false) * (to - from) >= NESTED_RUN) {
         found.push(b);
         if (found.length === NESTED_K) break;
       }
@@ -565,14 +608,16 @@ function innerRect(image, x, y, rect) {
 function lineFrom(image, horizontal, b, dir, from, to) {
   const c = lineEnd(image, horizontal, b, dir, from, to, (at) => snapScore(image, horizontal, at, from, to));
   if (!c) return 0;
-  const { width, data } = image;
+  const { width, height, data } = image;
   const mid = Math.floor((b + c - 1) / 2);
+  const s = horizontal ? width * 4 : 4;
+  const size = horizontal ? height : width;
   const at = [];
   const ks = [];
   for (let k = from; k < to; k++) {
     const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
-    const j = horizontal ? i - width * 4 : i - 4;
-    if (Math.abs(data[i] - data[j]) > EDGE || Math.abs(data[i + 1] - data[j + 1]) > EDGE || Math.abs(data[i + 2] - data[j + 2]) > EDGE) {
+    const m = maxStep(data, i, i - s);
+    if (m > EDGE || (m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size))) {
       at.push(horizontal ? (mid * width + k) * 4 : (k * width + mid) * 4);
       ks.push(k);
     }
