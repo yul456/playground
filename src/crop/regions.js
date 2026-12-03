@@ -848,10 +848,14 @@ export function fitAt(image, x, y, { inside = false } = {}) {
 //   state: inside(선 바로 안쪽에서 잘렸다) · left(선이 통째로 남았다) · cross(자른 줄이 선을 지나 선 일부가 남았다)
 //   rows: 남은 선(흐린 줄 포함)의 줄 수, fix: 선 안쪽으로 당긴 그 변의 자를 곳 값 (left·cross일 때),
 //   cut: 선 안쪽 끝에서 사진을 더 잘라 낸 줄 수 (inside일 때. 선 바깥 INSIDE_FAR줄 안에 선이 있을 때만 안다)
+// outer가 참이면 선 바깥쪽 끝을 기준으로 본다 (2026-12-03 사용자 요청: 기본은 안쪽, 바깥쪽으로도 맞추게):
+//   state: outside(선이 다 남고 선 바로 바깥에서 잘렸다) · cut(선이 통째로 잘렸다) · cross(선 일부가 잘렸다)
+//   rows: 잘린 선의 줄 수, fix: 선 바깥쪽으로 민 그 변의 자를 곳 값 (cut·cross일 때),
+//   extra: 선 바깥쪽 끝 너머로 더 남은 줄 수 (outside일 때. INSIDE_FAR줄까지)
 // 선은 누르기가 쓰는 선 찾기(lineFrom: 끌 때의 선 찾기에 더해 줄 길이의 90% 넘게 걸치고 색이 고른 것)로 본다. 사진 속 무늬를 선으로 보지 않게
 // 엄하게 본 것이라, 선이 거의 다 가려졌거나 선 안쪽이 선과 같은 색이면 null이다
 const INSIDE_FAR = 12;
-export function borderState(image, crop) {
+export function borderState(image, crop, outer = false) {
   const { width, height } = image;
   const out = {};
   for (const side of ["top", "bottom", "left", "right"]) {
@@ -868,7 +872,7 @@ export function borderState(image, crop) {
     // e 가까이의 선을 찾는다: 경계마다 그것이 선의 안쪽 끝(선이 바깥쪽에)인지 바깥쪽 끝(선이 안쪽에)인지 본다. 어두운 바탕이면 안쪽 끝이
     // 약해 안쪽 끝으로는 못 찾을 때가 있다(만든 웹툰 칸 5·9). 선은 { outer, inner }: 바깥쪽 끝과 안쪽 끝(흐린 줄 다음) 경계
     let best = null;
-    for (let k = -(INSIDE_FAR + LINE_MAX + 3); k <= LINE_MAX + 3; k++) {
+    for (let k = -(INSIDE_FAR + LINE_MAX + 3); k <= INSIDE_FAR + LINE_MAX + 3; k++) {
       const b = e + inward * k;
       if (b < 1 || b > size - 1 || strength(b) <= 0) continue;
       let line = null;
@@ -880,6 +884,8 @@ export function borderState(image, crop) {
       }
       if (!line) continue;
       for (let n = 0; n < 3 && strength(line.inner + inward) > 0; n++) line.inner += inward;
+      // 바깥쪽 끝도 흐리면 흐린 줄을 선에 넣는다 (바깥쪽 기준일 때 흐린 줄이 잘리지 않게)
+      for (let n = 0; n < 3 && strength(line.outer - inward) > 0; n++) line.outer -= inward;
       // e에서 선(바깥쪽 끝 ~ 안쪽 끝)까지의 거리. e가 선 안이면 0
       const lo = Math.min(line.outer, line.inner);
       const hi = Math.max(line.outer, line.inner);
@@ -889,6 +895,22 @@ export function borderState(image, crop) {
     }
     if (!best) continue;
     const kept = (best.inner - e) * inward;
+    if (outer) {
+      const extra = (best.outer - e) * inward;
+      if (extra >= 0) {
+        // 선 바깥쪽이 INSIDE_FAR줄보다 많이 남았으면 이 변과는 상관없는 선으로 본다
+        if (extra <= INSIDE_FAR) out[side] = { state: "outside", rows: 0, extra };
+        continue;
+      }
+      // 선 안쪽 끝보다 INSIDE_FAR줄 넘게 안쪽에서 잘렸으면 상관없는 선으로 본다 (안쪽 기준과 같다)
+      if (kept <= -INSIDE_FAR - 1) continue;
+      out[side] = {
+        state: kept <= 0 ? "cut" : "cross",
+        rows: -extra,
+        fix: side === "top" || side === "left" ? best.outer : size - best.outer,
+      };
+      continue;
+    }
     if (kept <= 0) {
       // 선이 INSIDE_FAR줄보다 멀리 바깥이면 이 변과는 상관없는 선으로 본다
       if (-kept <= INSIDE_FAR) out[side] = { state: "inside", rows: 0, cut: -kept };
@@ -904,11 +926,12 @@ export function borderState(image, crop) {
 }
 
 // 테두리 선이 남은 변(left·cross)을 그 선 안쪽으로 당긴 자를 곳. 당길 변이 없으면 null.
+// outer가 참이면 선이 잘린 변(cut·cross)을 그 선 바깥쪽으로 민다.
 // 겹친 테두리처럼 당긴 뒤 또 선이 남으면 네 번까지 되풀이한다
-export function trimBorders(image, crop) {
+export function trimBorders(image, crop, outer = false) {
   let next = crop;
   for (let round = 0; round < 4; round++) {
-    const state = borderState(image, next);
+    const state = borderState(image, next, outer);
     const sides = Object.entries(state).filter(([, s]) => s && s.fix !== undefined);
     if (!sides.length) break;
     next = { ...next };

@@ -596,13 +596,16 @@ export default function App() {
     return pixelsRef.current.image;
   }
 
-  // 사진을 눌렀다: 누른 곳을 둘러싼 직선 경계(테두리, 사진과 사진이 만나는 줄 등) 안쪽만 남긴다. Alt를 누른 채면 누른 선의 안쪽만 (regions.js의 fitAt)
+  // 사진을 눌렀다: 누른 곳을 둘러싼 직선 경계(테두리, 사진과 사진이 만나는 줄 등) 안쪽만 남긴다. Alt를 누른 채면 누른 선의 안쪽만 (regions.js의 fitAt).
+  // 테두리 선이 바깥쪽이면 찾은 테두리 선의 바깥쪽 끝까지 넓힌다 (trimBorders, 2026-12-03 사용자 요청. Alt는 일부러 선 안쪽을 고르는 것이라 그대로)
   async function pickAt(x, y, inside) {
     const photo = current;
     if (!photo?.size) return;
     let found;
+    let image;
     try {
-      found = fitAt(await imageOf(photo), x, y, { inside });
+      image = await imageOf(photo);
+      found = fitAt(image, x, y, { inside });
     } catch {
       setEditorNote("사진을 읽지 못했습니다.");
       return;
@@ -617,24 +620,27 @@ export default function App() {
       setEditorNote("누른 곳은 사진 가장자리까지 이어져 있어 자를 곳이 없습니다. 테두리 안쪽을 눌러 보세요.");
       return;
     }
-    changeCropRef.current(crop);
+    const wider = how !== "inside" && settings.borderSide === "outer" ? trimBorders(image, crop, true) : null;
+    changeCropRef.current(wider ?? crop);
     const what = { inside: "누른 선의 안쪽", area: "누른 곳과 그 안쪽", straight: "누른 곳을 둘러싼 직선 경계 안쪽" }[how];
-    setEditorNote(`${what}에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).`);
+    setEditorNote(`${wider ? "누른 곳을 둘러싼 테두리 선 바깥쪽" : what}에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).`);
   }
 
-  // 테두리 선이 남은 변(통째로 남거나 걸친 변)을 선 안쪽으로 당긴다 (regions.js의 trimBorders, 2026-12-03 사용자 요청)
+  // 테두리 선이 남은 변(통째로 남거나 걸친 변)을 선 안쪽으로 당긴다 (regions.js의 trimBorders, 2026-12-03 사용자 요청).
+  // 바깥쪽 기준이면 선이 잘린 변을 선 바깥쪽으로 민다
   async function trimBorderLines() {
     const photo = current;
     if (!photo?.size) return;
     const image = await imageOf(photo).catch(() => null);
     if (!image || currentRef.current?.id !== photo.id) return;
-    const found = trimBorders(image, crop);
+    const outer = settings.borderSide === "outer";
+    const found = trimBorders(image, crop, outer);
     if (!found) {
-      setEditorNote("남은 테두리 선이 없습니다.");
+      setEditorNote(outer ? "잘린 테두리 선이 없습니다." : "남은 테두리 선이 없습니다.");
       return;
     }
     changeCropRef.current(found);
-    setEditorNote("남은 테두리 선을 빼고 선 안쪽에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).");
+    setEditorNote(`${outer ? "잘린 테두리 선을 살려 선 바깥쪽" : "남은 테두리 선을 빼고 선 안쪽"}에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).`);
   }
 
   // 둘레의 바탕색 여백을 걷어 낸다
@@ -1012,11 +1018,11 @@ export default function App() {
   const crop = regions[regionAt] ?? ZERO;
   // 변마다 테두리 선과 어떻게 놓였는지 (화소를 읽은 사진만. 고칠 때마다 다시 잰다, 1080×2050 사진에서 5ms쯤)
   const borders = useMemo(
-    () => (pixels && current?.size && pixels.width === current.size.width && pixels.height === current.size.height ? borderState(pixels, crop) : null),
-    [pixels, crop, current?.size],
+    () => (pixels && current?.size && pixels.width === current.size.width && pixels.height === current.size.height ? borderState(pixels, crop, settings.borderSide === "outer") : null),
+    [pixels, crop, current?.size, settings.borderSide],
   );
   const borderSides = borders ? SIDES.filter((side) => borders[side]) : [];
-  const leftover = borderSides.filter((side) => borders[side].state !== "inside");
+  const leftover = borderSides.filter((side) => borders[side].fix !== undefined);
   const groupCount = current?.size ? usable.filter((p) => keyOf(p) === keyOf(current)).length : 0;
   const left = current?.size ? croppedSize(current.size.width, current.size.height, crop) : null;
 
@@ -1279,10 +1285,17 @@ export default function App() {
                     폭에 맞춰 크게 보기
                   </label>
                 )}
-                <label className="cr-check" title="끌 때 테두리 선의 바깥쪽 경계에도 붙습니다. 끄면 선 안쪽 경계에만 붙어 선이 잘려 나갑니다">
-                  <input type="checkbox" checked={settings.snapOuter} onChange={(e) => setSettings((s) => ({ ...s, snapOuter: e.target.checked }))} />
-                  선 바깥쪽에도 붙기
-                </label>
+                <span className="cr-check" title="안쪽: 끌 때 테두리 선의 안쪽 경계에만 붙어 선이 잘려 나갑니다. 바깥쪽: 선의 바깥쪽 경계에도 붙고, 사진 아래 테두리 줄이 선이 다 남았는지 봅니다">
+                  테두리 선
+                  <label className="cr-check">
+                    <input type="radio" name="borderSide" checked={settings.borderSide === "inner"} onChange={() => setSettings((s) => ({ ...s, borderSide: "inner" }))} />
+                    안쪽
+                  </label>
+                  <label className="cr-check">
+                    <input type="radio" name="borderSide" checked={settings.borderSide === "outer"} onChange={() => setSettings((s) => ({ ...s, borderSide: "outer" }))} />
+                    바깥쪽
+                  </label>
+                </span>
                 <label className="cr-check" title="JPG 사진마다 어느 품질로 저장됐는지 알아봐 이름 옆에 보입니다. 원본보다 높은 품질로 저장하면 용량만 커집니다">
                   <input type="checkbox" checked={settings.showJpgQuality} onChange={(e) => setSettings((s) => ({ ...s, showJpgQuality: e.target.checked }))} />
                   JPG 품질 보기
@@ -1332,7 +1345,7 @@ export default function App() {
                 onPick={pickAt}
                 label={current.name}
                 keyRef={arrowKeyRef}
-                snapOuter={settings.snapOuter}
+                snapOuter={settings.borderSide === "outer"}
                 warnSides={leftover}
               />
               {/* 사진 아래에 둔다: 위에 두면 테두리 줄이 생기고 없어질 때마다 사진이 위아래로 밀려 끄는 중에 줄이 마우스 밑에서 움직였다 */}
@@ -1341,20 +1354,26 @@ export default function App() {
                   <span className="cr-muted">테두리</span>
                   {borderSides.map((side) => {
                     const b = borders[side];
+                    const outer = settings.borderSide === "outer";
                     const text =
                       b.state === "inside"
                         ? `선 안쪽${b.cut ? ` (선에서 ${number(b.cut)}줄 더 잘림)` : ""}`
-                        : b.state === "left"
-                          ? `선 ${number(b.rows)}줄 남음`
-                          : `선에 걸침 (${number(b.rows)}줄 남음)`;
+                        : b.state === "outside"
+                          ? `선 바깥쪽${b.extra ? ` (바탕 ${number(b.extra)}줄 더 남음)` : ""}`
+                          : b.state === "left"
+                            ? `선 ${number(b.rows)}줄 남음`
+                            : b.state === "cut"
+                              ? `선 ${number(b.rows)}줄 잘림`
+                              : `선에 걸침 (${number(b.rows)}줄 ${outer ? "잘림" : "남음"})`;
+                    const ok = b.fix === undefined;
                     return (
-                      <span key={side} className={b.state === "inside" ? "cr-ok" : "cr-bad"}>
-                        {SIDE_LABELS[side]} {b.state === "inside" ? "✓" : "!"} {text}
+                      <span key={side} className={ok ? "cr-ok" : "cr-bad"}>
+                        {SIDE_LABELS[side]} {ok ? "✓" : "!"} {text}
                       </span>
                     );
                   })}
-                  <button type="button" className="secondary" onClick={trimBorderLines} disabled={!leftover.length} title="테두리 선이 남은 변을 그 선 안쪽으로 당깁니다">
-                    남은 테두리 빼기
+                  <button type="button" className="secondary" onClick={trimBorderLines} disabled={!leftover.length} title={settings.borderSide === "outer" ? "테두리 선이 잘린 변을 그 선 바깥쪽으로 밉니다" : "테두리 선이 남은 변을 그 선 안쪽으로 당깁니다"}>
+                    {settings.borderSide === "outer" ? "테두리 바깥에 맞추기" : "남은 테두리 빼기"}
                   </button>
                 </div>
               )}
@@ -1365,9 +1384,9 @@ export default function App() {
                 사진을 누르면 누른 곳을 둘러싼 직선 경계(테두리, 사진과 사진이 만나는 줄 등) 안쪽만 남기고, 테두리와 그 흐린 가장자리는
                 깔끔하게 잘라 냅니다. 테두리가 여러 겹이면 누른 곳에 따라 몇째 겹까지 남길지 정해집니다. 테두리 선을 Alt를 누른 채 누르면 그
                 선의 안쪽만 남깁니다(사진이 테두리에 바로 붙어 있을 때). 자를 줄을 끌면 가까운 직선 경계에 붙습니다(초록색, Alt를 누르면 붙지
-                않음). 테두리 선은 안쪽 경계에만 붙어 선이 잘려 나갑니다("선 바깥쪽에도 붙기"를 켜면 바깥쪽에도 붙습니다). 자를 줄 가까이에
-                테두리 선이 있으면 사진 아래에 변마다 선 안쪽인지(✓) 선이 남았는지(!) 적고, 선이 남은 줄은 빨간색으로 보입니다. "남은 테두리
-                빼기"를 누르면 선이 남은 변을 선 안쪽으로 당깁니다.
+                않음). "테두리 선"이 안쪽이면 선의 안쪽 경계에만 붙어 선이 잘려 나가고, 바깥쪽이면 바깥쪽 경계에도 붙습니다. 자를 줄 가까이에
+                테두리 선이 있으면 사진 아래에 변마다 고른 쪽에 맞았는지(✓) 아닌지(!) 적고, 맞지 않은 줄은 빨간색으로 보입니다. "남은 테두리
+                빼기"(바깥쪽이면 "테두리 바깥에 맞추기")를 누르면 그 변들을 선 안쪽(바깥쪽)으로 옮깁니다.
               </p>
               <p className="cr-hint">
                 자를 줄(밝은 곳의 테두리)을 끌어 옮기고, 네모 안을 끌면 크기 그대로 네모를 옮기고, 네모 밖에서 끌면 새로 그립니다(네모 안에서
