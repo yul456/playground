@@ -438,12 +438,15 @@ function splitEdge(data, i, j, s, b, size) {
 // 경계 b와 견줄 둘레의 세기: 4줄 떨어진 양쪽(score(b ± AROUND)) 가운데 센 쪽.
 // 다만 센 쪽이 같은 선의 반대쪽 끝이면(둘 사이 가운데 줄은 바뀌지 않고, 반대편 4줄 옆이 더 약하면) 그쪽은 빼고 견준다.
 // 두께가 딱 4px인 선은 바깥·안쪽 경계가 서로의 4줄 옆이라 둘 다 지워졌다 (2026-12-02). 양쪽이 같이 센 줄무늬는 전처럼 지운다
+// 가운데 줄이 바뀌어도 그쪽 8줄 옆이 바뀌지 않으면 같은 선으로 본다 (2026-12-07): 720폭의 2px 테두리를 1080폭으로 늘리면 선이 끝에서 끝까지 흐려져
+// (255 → 212 → 43 → 3 → 48 → 203 → 252) 이웃한 경계 여섯이 모두 줄 전체에서 바뀐다. 양 끝의 경계 둘씩은 4줄 옆이 같은 선의 반대쪽 끝인데 가운데
+// 줄도 바뀌는 줄이라 지워져, 끌면 가운데 경계에 붙고 선의 흐린 두 줄이 남았다(만든 웹툰 그림 74: 왼쪽 41, 선 안쪽은 43)
 function aroundOf(score, b, here) {
   const lo = score(b - AROUND);
   const hi = score(b + AROUND);
   const plain = (at) => score(at) < here * 0.4;
-  if (hi > lo && plain(b + AROUND / 2)) return lo;
-  if (lo > hi && plain(b - AROUND / 2)) return hi;
+  if (hi > lo && (plain(b + AROUND / 2) || plain(b + AROUND * 2))) return lo;
+  if (lo > hi && (plain(b - AROUND / 2) || plain(b - AROUND * 2))) return hi;
   return Math.max(lo, hi);
 }
 // 끌 때는 끊이지 않고 이만큼(줄 길이의 몫) 바뀌는 곧은 줄에도 붙는다. 줄이 길면 이 길이(px)만 넘어도 된다
@@ -455,7 +458,7 @@ const SNAP_RUN_PX = 100;
 // 경계 b는 b − 1과 b 사이다. 그 사이에서 색이 크게 바뀌는 화소가 자를 줄 길이(지금 남길 곳의 폭이나 높이)의 절반 이상이면 경계다.
 // 가장 뚜렷한 경계에 붙이고(비슷하면 at에 가까운 것), 흐린 경계(두세 줄에 걸쳐 바뀜)면 남길 쪽 끝까지 가서 흐린 줄이 남지 않게 한다.
 // outer가 false면 선의 바깥쪽 경계에는 붙지 않는다 (2026-12-02 사용자 요청: 보통 선 안쪽만 남기려고 자른다. 화면의 처음 값).
-// 선의 바깥쪽: 남길 쪽으로 LINE_MAX 줄 안에 같은 선의 반대쪽 끝(또 하나의 경계)이 있고, 그 사이 띠가 한 가지 색인 경계 (lineOuter)
+// 선의 바깥쪽: 남길 쪽으로 LINE_MAX 줄 안에 같은 선의 반대쪽 끝(또 하나의 경계)이 있고, 그 사이 띠가 한 가지 색인 경계 (lineEnd)
 export function snapEdge({ width, height, data }, side, at, crop, radius, { outer = true } = {}) {
   const horizontal = side === "top" || side === "bottom";
   const from = horizontal ? crop.left : crop.top;
@@ -473,10 +476,23 @@ export function snapEdge({ width, height, data }, side, at, crop, radius, { oute
   }
   const keep = side === "top" || side === "left" ? 1 : -1;
   // 선 안쪽 그림이 선과 비슷하게 어두워 안쪽 끝이 경계가 못 되는 선(칸마다 잰 선)은 그 바깥쪽 끝 대신 안쪽 끝에 붙인다 (누르기와 같게. 2026-12-04)
+  // 선의 바깥쪽 끝으로 보이는 경계라도, 바로 뒤(잘라 낼 쪽)에 줄 전체에 걸친 선이 있고(칸마다 잰 선) 남길 쪽의 반대쪽 끝이 그 절반도 안 되는
+  // 길이에만 있으면 버리지 않는다 (2026-12-07): 그 경계는 테두리의 안쪽 끝이고, 남길 쪽 가까이에 테두리와 나란한 짧은 선이 있을 뿐이다.
+  // 테두리 바로 안쪽에 가로 속도선이 있는 칸에서 테두리 안쪽 끝(184)과 속도선(189, 줄의 28%) 사이의 흰 띠를 선으로 보아, 끌어도 붙지 않거나
+  // (위 174에서) 속도선 사이에 붙었다(위 199·아래 1403, 테두리 안쪽은 184·1416. 만든 웹툰 그림 110). 칸 밖으로 나온 살색 덩어리의 가장자리
+  // (65, 줄의 11%)와 테두리 안쪽 끝(44) 사이도 그렇게 보인다. 전에는 테두리 바깥쪽 끝(40)이 걸러지지 않고 안쪽 끝으로 옮겨져 맞았는데,
+  // aroundOf를 고친 뒤 40이 걸러지자 선 가운데(42)에 붙었다(그림 115)
   const kept = outer
     ? found
     : found
-        .filter((f) => !lineOuter(image, horizontal, f.b, keep, from, to, strength))
+        .filter((f) => {
+          const c = lineEnd(image, horizontal, f.b, keep, from, to, strength);
+          if (!c) return true;
+          const back = bandFrom(image, horizontal, f.b, -keep, from, to);
+          if (!back || back.extent < LINE_EXTENT || back.share < BAND_SHARE) return false;
+          const far = bandFrom(image, horizontal, c, -keep, from, to);
+          return !far || far.extent < back.extent / 2;
+        })
         .map((f) => {
           const c = bandInward(image, horizontal, f.b, keep, from, to);
           return c ? { b: c, s: f.s } : f;
@@ -511,14 +527,10 @@ function lineColor({ width, data }, horizontal, at, from, to) {
   return sum.map((v) => v / Math.max(1, to - from));
 }
 
-// 경계 b가 선의 바깥쪽 경계인지. keep: 남길 쪽(1이면 b보다 큰 줄, −1이면 작은 줄). strength: 경계의 세기(0이면 경계 아님).
+// 경계 b가 선의 바깥쪽 경계이면 그 선의 반대쪽 끝(남길 쪽 경계), 아니면 0. keep: 남길 쪽(1이면 b보다 큰 줄, −1이면 작은 줄). strength: 경계의
+// 세기(0이면 경계 아님).
 // 흐린 경계(이어진 세 줄까지)를 지나, 바뀌지 않는 줄을 하나 이상 건너 LINE_MAX 안에 또 경계가 있고 그 사이 띠의 처음과 끝 색이 같으면 그렇다.
 // 1px 선은 두 경계가 붙어 있어 흐린 경계로 본다(전처럼 선을 잘라 내는 쪽에 붙는다)
-function lineOuter(image, horizontal, b, keep, from, to, strength) {
-  return lineEnd(image, horizontal, b, keep, from, to, strength) > 0;
-}
-
-// lineOuter와 같은 것을 보고, 선이면 그 반대쪽 끝(남길 쪽 경계), 아니면 0
 function lineEnd(image, horizontal, b, keep, from, to, strength) {
   const size = horizontal ? image.height : image.width;
   let end = b;
@@ -618,6 +630,37 @@ function longestRun({ width, height, data }, horizontal, b, from, to, ramps = tr
   return to > from ? best / (to - from) : 0;
 }
 
+// 경계 b에서 색이 바뀌는 화소 가운데 BAND_RUN px 넘게 끊이지 않고 이어진 곳(longestRun처럼 2화소까지 끊긴 것은 이어진 것으로 본다)에 든 몫
+function solidShare({ width, height, data }, horizontal, b, from, to) {
+  const s = horizontal ? width * 4 : 4;
+  const size = horizontal ? height : width;
+  let changed = 0;
+  let solid = 0;
+  // 지금 이어진 곳의 길이(끊긴 화소도 센다)와 그 안의 바뀐 화소 수
+  let run = 0;
+  let count = 0;
+  let gap = 0;
+  const close = () => {
+    if (run >= BAND_RUN) solid += count;
+    run = 0;
+    count = 0;
+    gap = 0;
+  };
+  for (let k = from; k < to; k++) {
+    const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
+    const m = maxStep(data, i, i - s);
+    if (m > EDGE || (m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size))) {
+      changed++;
+      count++;
+      run += gap + 1;
+      gap = 0;
+    } else if (run && gap < 2) gap++;
+    else close();
+  }
+  close();
+  return changed ? solid / changed : 0;
+}
+
 // 끌 때 붙을 경계의 세기 (0이면 경계가 아님). 줄 길이의 절반 이상이 바뀌거나, 끊이지 않고 바뀌는 곧은 줄이 줄 길이의 30%나 100px을
 // 넘으면(20px 이상) 경계다.
 // 팔각형처럼 곧은 변이 자를 줄의 일부만 덮어도 붙는다 (위아래를 먼저 늘린 뒤 옆을 늘릴 때). 어느 쪽이든 4줄 떨어진 양쪽보다 뚜렷해야 한다
@@ -650,35 +693,91 @@ function covers(image, horizontal, b, from, to) {
   return share - aroundOf(side, b, share) >= Math.min(PROMINENCE, share * 0.6);
 }
 
+// 경계 b에서 색이 바뀌는 화소가 줄 at을 지나며 끊이지 않고 이어진 길이 (px. 2화소까지 끊긴 것은 이어진 것으로 본다. 없으면 0 이하)
+function runThrough({ width, data }, horizontal, b, at, from, to) {
+  const s = horizontal ? width * 4 : 4;
+  const reach = (dir) => {
+    let end = at - dir;
+    for (let k = at, gap = 0; k >= from && k < to && gap <= 2; k += dir) {
+      const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
+      if (maxStep(data, i, i - s) > EDGE) {
+        end = k;
+        gap = 0;
+      } else gap++;
+    }
+    return end;
+  };
+  return reach(1) - reach(-1) + 1;
+}
+
 // 직선 경계로 찾은 네모(rect, 끝 빼고) 안에서 누른 곳을 품는 더 작은 네모 (액자의 매트 안 사진처럼 겹친 네모. 사진이 그림 폭의 절반이 안 되고
 // 둘러싼 네모 폭의 80%가 안 되면 rect를 찾는 단계에서는 경계로 보지 않는다). 네 변이 모두 제 길이의 80% 넘게 바뀌는 네모 가운데 가장 작은 것, 없으면 rect
-function innerRect(image, x, y, rect) {
-  const lines = (horizontal, start, stop, dir) => {
+// 변이 될 줄은 쪽마다 누른 곳에서 가까운 NESTED_K개(NESTED_RUN px 넘게 이어진 줄)에 더해, 누른 줄을 지나며 이어진 길이(runThrough)가 그보다 가까운
+// 어느 줄 못지않게 긴 줄도 NESTED_K개까지 본다 (2026-12-07): 넓은 여백 가운데의 작은 칸(그림 폭의 30%)은 rect가 그림 전체라 여기서 찾는데, 칸의
+// 왼쪽 위를 누르면 오른쪽으로 가까운 8개가 모두 칸 안 그림의 줄(24~64px)이라 15번째인 오른쪽 테두리(294px)를 보지 못해 아무것도 찾지 못했다
+// (만든 웹툰 그림 106. 칸 가운데를 누르면 찾았다)
+// raw: rect의 변마다 그 변을 찾은 경계. 그 경계가 누른 줄까지 오지 않고 끝난 선이면 다른 칸의 테두리다 (2026-12-07): 큰 칸의 모서리에 겹쳐 그 밖으로
+// 나온 작은 칸을 누르면, 작은 칸에 가려지고도 그림의 55%쯤에 남은 큰 칸의 오른쪽·아래 테두리가 rect의 변이 되어, 작은 칸이 거기서 잘리거나
+// (644~1036 × 1004~1416, 칸은 644~1066 × 1004~1466) 큰 칸이 잡혔다(만든 웹툰 그림 104). 그런 변은 그 너머 그림 끝까지 줄을 더 찾는다
+function innerRect(image, x, y, rect, raw = {}) {
+  // rect의 변을 찾은 경계(raw)가 누른 줄의 한쪽에는 없는지 (BAND_RUN px 넘게 이어진 곳이 없다): 누른 곳까지 오지 않고 끝난 선이다.
+  // 누른 줄에서만 끊긴 것(말풍선이 가린 제 칸의 테두리)은 양쪽에 다 남아 있어 그렇지 않다: 누른 줄을 지나는지만 보았더니, 여백에 걸친 말풍선이
+  // 아래 테두리의 80%쯤을 가린 칸에서 아래 칸까지 잡혔다(만든 웹툰 그림 10: 44~1036 × 104~2296. 그런 장면 25개가 깨졌다)
+  const hidden = (horizontal, side) => {
+    if (raw[side] === undefined) return false;
     const from = horizontal ? rect.x0 : rect.y0;
     const to = horizontal ? rect.x1 : rect.y1;
-    const found = [];
-    for (let b = start; dir < 0 ? b > stop : b < stop; b += dir) {
-      if (longestRun(image, horizontal, b, from, to, false) * (to - from) >= NESTED_RUN) {
-        found.push(b);
-        if (found.length === NESTED_K) break;
-      }
-    }
-    return [...found, stop];
+    const at = horizontal ? x : y;
+    const run = (a, z) => longestRun(image, horizontal, raw[side], a, z) * (z - a);
+    return run(from, Math.min(to, at + BAND_RUN)) < BAND_RUN || run(Math.max(from, at - BAND_RUN), to) < BAND_RUN;
   };
-  const lefts = lines(false, x, rect.x0, -1);
-  const rights = lines(false, x + 1, rect.x1, 1);
-  const tops = lines(true, y, rect.y0, -1);
-  const bottoms = lines(true, y + 1, rect.y1, 1);
-  // rect의 변은 이미 경계다
-  const ok = (horizontal, b, from, to, outer) => b === outer || covers(image, horizontal, b, from, to);
+  const open = { x0: hidden(false, "x0"), x1: hidden(false, "x1"), y0: hidden(true, "y0"), y1: hidden(true, "y1") };
+  const lines = (horizontal, start, side, dir) => {
+    const from = horizontal ? rect.x0 : rect.y0;
+    const to = horizontal ? rect.x1 : rect.y1;
+    const at = horizontal ? x : y;
+    const stop = rect[side];
+    const end = !open[side] ? stop : dir < 0 ? 0 : horizontal ? image.height : image.width;
+    const found = [];
+    let more = 0;
+    let longest = NESTED_RUN;
+    for (let b = start; (dir < 0 ? b > end : b < end) && more < NESTED_K; b += dir) {
+      if (b === stop) {
+        found.push(b);
+        continue;
+      }
+      const through = runThrough(image, horizontal, b, at, from, to);
+      if ((dir < 0 ? b > stop : b < stop) && found.length < NESTED_K) {
+        if (longestRun(image, horizontal, b, from, to, false) * (to - from) >= NESTED_RUN) found.push(b);
+      } else if (through >= longest) {
+        found.push(b);
+        more++;
+      }
+      if (through > longest) longest = through;
+    }
+    return found.includes(stop) ? found : [...found, stop];
+  };
+  const lefts = lines(false, x, "x0", -1);
+  const rights = lines(false, x + 1, "x1", 1);
+  const tops = lines(true, y, "y0", -1);
+  const bottoms = lines(true, y + 1, "y1", 1);
+  // rect의 변은 이미 경계다. 다만 누른 곳까지 오지 않은 변은 다른 줄처럼 네모의 변을 COVER 넘게 덮을 때만 쓴다: 그대로 두면 큰 칸 아래로 나온
+  // 작은 칸의 아랫부분을 눌렀을 때 큰 칸 아래 테두리 밑의 띠(0~1080 × 1420~1500)가 작은 칸보다 작아서 그것이 골라졌다(그림 104).
+  // 그 변 너머의 줄은 그 변의 경계가 네모의 변을 따라 거의 없을 때만(LINE_PART 안) 쓴다: 있으면 그 변이 누른 칸의 테두리다
+  const ok = (horizontal, b, from, to, side) => {
+    if (b === rect[side]) return !open[side] || covers(image, horizontal, raw[side], from, to);
+    const beyond = side === "x0" || side === "y0" ? b < rect[side] : b > rect[side];
+    if (beyond && edgeShare(image, horizontal, raw[side], from, to) >= LINE_PART) return false;
+    return covers(image, horizontal, b, from, to);
+  };
   let best = null;
   for (const y0 of tops) {
     for (const y1 of bottoms) {
       if (y1 - y0 < NESTED_MIN) continue;
-      const x0 = lefts.find((b) => ok(false, b, y0, y1, rect.x0));
-      const x1 = rights.find((b) => ok(false, b, y0, y1, rect.x1));
-      if (x1 - x0 < NESTED_MIN) continue;
-      if (!ok(true, y0, x0, x1, rect.y0) || !ok(true, y1, x0, x1, rect.y1)) continue;
+      const x0 = lefts.find((b) => ok(false, b, y0, y1, "x0"));
+      const x1 = rights.find((b) => ok(false, b, y0, y1, "x1"));
+      if (x0 === undefined || x1 === undefined || x1 - x0 < NESTED_MIN) continue;
+      if (!ok(true, y0, x0, x1, "y0") || !ok(true, y1, x0, x1, "y1")) continue;
       const area = (x1 - x0) * (y1 - y0);
       if (!best || area < best.area) best = { x0, x1, y0, y1, area };
     }
@@ -729,21 +828,56 @@ const BAND_MIN = 16;
 const BAND_AGREE = 0.6;
 const BAND_BEHIND = 0.3;
 const BAND_RUN = 16;
+// 선의 첫 줄부터 이만큼(줄)까지 흐린 줄(앞뒤 줄 사이의 색)을 건너뛰고 잰다 (2026-12-07. 전에는 한 줄). 낮은 해상도 원본을 늘린 그림은 선의 끝이
+// 두 줄에 걸쳐 흐려진다(720폭을 1080폭으로: 254 → 213 → 42 → 1, 540폭을 2배로: 253 → 192 → 64 → 0). 한 줄만 건너뛰면 선의 바깥쪽 끝에서는 둘째
+// 흐린 줄을 2줄 두께의 선으로 재고(끝 181), 선의 첫 검은 줄(181)에서는 뒤의 흐린 두 줄을 선으로 보아(bandInward: b 뒤에 선이 있으면 보지 않는다)
+// 진짜 안쪽 끝(185)을 찾지 않아, 누르기·끌기가 181에 맞고 선 4줄이 남았다(만든 웹툰 그림 71. 70·74·76·77·80·82도)
+const BAND_RAMP = 3;
+// 누르기의 경계는 그 경계에서 바뀌는 화소의 이만큼 넘게가 BAND_RUN px 넘게 이어진 곳에 있어야 한다 (solidShare, 2026-12-07). 망점이 테두리에 닿은
+// 칸에서 망점 한 줄이 줄 길이의 58~62%를 바꿔 곧은 경계가 되고, 점 줄 사이의 흰 틈이 선으로도 보여, 누르기가 망점 안에서 멈췄다(만든 웹툰 그림 112:
+// 왼쪽 84·아래 1353, 테두리 안쪽은 44·1416. 고치기 전부터 그랬다). 망점 줄은 이어진 몫이 0~0.12, 테두리의 양 끝은 1.00
+const SOLID = 0.5;
+// 화소 m이 a와 z 사이의 색인지 (채널마다, BAND_BLEND 여유)
+function blend(data, m, a, z) {
+  for (let ch = 0; ch < 3; ch++) {
+    const lo = Math.min(data[a + ch], data[z + ch]) - BAND_BLEND;
+    const hi = Math.max(data[a + ch], data[z + ch]) + BAND_BLEND;
+    if (data[m + ch] < lo || data[m + ch] > hi) return false;
+  }
+  return true;
+}
+
+// 경계 b에서 색이 바뀌는 칸의 절반 넘게가 dir 쪽 다음 경계(b + dir)에서도 같은 쪽으로 EDGE 넘게 바뀌는지: 그 사이 줄은 흐린 줄이다.
+// 줄 전체로 재는 흐린 경계(snapScore(b + dir) > 0)를 바뀌는 칸만으로 잰 것 (2026-12-07): 검은 머리가 위 테두리의 60%에 닿은 늘린 그림에서
+// 선 안쪽의 흐린 줄(선 2 → 65 → 186 하늘)이 하늘이 보이는 칸(줄의 11%)에서만 바뀌어 줄 전체로는 경계가 못 되고, 누르면 그 줄이 남았다
+// (만든 웹툰 그림 70: 위 184, 테두리 줄은 "걸침 1줄". 이제 185).
+// 바뀌는 칸은 BAND_MIN개·줄의 LINE_PART 넘게 있어야 한다: 어두운 칸은 선 안쪽 끝에서 바뀌는 칸이 11~30칸(줄의 1~3%)뿐인데 그것만 보고
+// 그림을 1~2줄 더 깎았다(그림 27·71)
+function blurAhead({ width, height, data }, horizontal, b, dir, from, to) {
+  const size = horizontal ? height : width;
+  if (b - 1 + (dir > 0 ? 0 : -1) < 0 || b + (dir > 0 ? 1 : 0) > size - 1) return false;
+  const s = horizontal ? width * 4 : 4;
+  let changed = 0;
+  let more = 0;
+  for (let k = from; k < to; k++) {
+    const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
+    if (maxStep(data, i, i - s) <= EDGE) continue;
+    changed++;
+    // 선 쪽 줄 l, 흐린 줄 m, 그 다음 줄 n
+    const [l, m] = dir > 0 ? [i - s, i] : [i, i - s];
+    const n = m + dir * s;
+    if (maxStep(data, m, n) > EDGE && blend(data, m, l, n)) more++;
+  }
+  return changed >= Math.max(BAND_MIN, (to - from) * LINE_PART) && more > changed / 2;
+}
+
 function bandFrom(image, horizontal, b, dir, from, to) {
   const { width, height, data } = image;
   const size = horizontal ? height : width;
   const s = horizontal ? width * 4 : 4;
   const idx = (row, k) => (horizontal ? (row * width + k) * 4 : (k * width + row) * 4);
   const inside = (row) => row >= 0 && row < size;
-  // 화소 m이 a와 z 사이의 색인지 (채널마다, BAND_BLEND 여유)
-  const between = (m, a, z) => {
-    for (let ch = 0; ch < 3; ch++) {
-      const lo = Math.min(data[a + ch], data[z + ch]) - BAND_BLEND;
-      const hi = Math.max(data[a + ch], data[z + ch]) + BAND_BLEND;
-      if (data[m + ch] < lo || data[m + ch] > hi) return false;
-    }
-    return true;
-  };
+  const between = (m, a, z) => blend(data, m, a, z);
   const first = dir > 0 ? b : b - 1;
   const ts = [];
   const ks = [];
@@ -756,11 +890,12 @@ function bandFrom(image, horizontal, b, dir, from, to) {
     if (!(m > EDGE || (m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size)))) continue;
     changed++;
     let start = first;
-    if (inside(first - dir) && inside(first + dir)) {
-      const a = idx(first - dir, k);
-      const p = idx(first, k);
-      const z = idx(first + dir, k);
-      if (maxStep(data, p, z) > BAND_SAME && maxStep(data, p, a) > BAND_SAME && between(p, a, z)) start = first + dir;
+    for (let n = 0; n < BAND_RAMP && inside(start - dir) && inside(start + dir); n++) {
+      const a = idx(start - dir, k);
+      const p = idx(start, k);
+      const z = idx(start + dir, k);
+      if (!(maxStep(data, p, z) > BAND_SAME && maxStep(data, p, a) > BAND_SAME && between(p, a, z))) break;
+      start += dir;
     }
     const p0 = idx(start, k);
     let e = start + dir;
@@ -823,10 +958,14 @@ function bandFrom(image, horizontal, b, dir, from, to) {
 // 두께를 가리켜 칸을 3~6줄 깎았다(2026-12-04, 만든 웹툰 그림 40. 선을 찾은 칸들은 95% 넘게)
 // 다만 뒤의 선(띠) 너머에 앞의 선과 같은 색의 선이 또 있으면, 뒤의 것은 두 칸의 테두리 사이에 낀 좁은 여백(24px 안)이라 막지 않는다: 어두운 칸
 // 둘이 좁은 흰 여백으로 붙으면 여백이 뒤의 선으로 보여 누르기·끌기가 테두리 바깥쪽에 맞았다(2026-12-04, 만든 웹툰 그림 55·56)
+// b 뒤로 그림 끝까지 LINE_MAX 줄 안이면 두께가 얼마든 밝기 차를 본다 (2026-12-07): 테두리가 그림 끝에 붙은 칸은 선의 바깥쪽 끝이 그림 밖이라 b 뒤의
+// 선을 알아볼 수 없고, 선 바로 안쪽의 JPG 색 번짐(2~4줄, 밝기 차 1)이 선으로 보여 누르기·끌기가 그림을 더 깎았다(만든 웹툰 그림 107: 왼쪽 7·아래
+// 1491, 선 안쪽은 5·1495). 그래서 그림 끝에서 24줄 안에서는 안쪽 그림과 밝기가 16 안으로 같고 색만 다른 선을 이 길로는 찾지 못한다
 const BAND_SHARE = 0.5;
 function bandInward(image, horizontal, b, dir, from, to) {
   const band = bandFrom(image, horizontal, b, dir, from, to);
-  if (!band || band.share < BAND_SHARE || (band.t < 2 && band.contrast <= BAND_SAME)) return 0;
+  const behind = dir > 0 ? b : (horizontal ? image.height : image.width) - b;
+  if (!band || band.share < BAND_SHARE || ((band.t < 2 || behind <= LINE_MAX) && band.contrast <= BAND_SAME)) return 0;
   const gap = (end) => {
     const far = bandFrom(image, horizontal, end, -dir, from, to);
     return Boolean(far) && Math.max(...far.color.map((v, c) => Math.abs(v - band.color[c]))) <= LINE_SAME;
@@ -851,15 +990,17 @@ export function fitStraight(image, x, y) {
   // 찾은 경계가 누른 쪽(dir)에 그은 선의 바깥쪽 끝이면 그 선의 안쪽 끝으로 간다. 선 안쪽 사진이 어두우면 안쪽 끝은 약해서(바뀌는 곳이 적어)
   // 누른 곳에서 바깥으로 찾을 때 지나치고 선의 바깥쪽 끝에서 멈췄다(2026-12-03, 어두운 바탕의 웹툰 칸 그림: 위 201, 끌면 206)
   // 선 안쪽 그림이 선과 비슷하게 어두우면(검은 머리, 밤 장면) 안쪽 끝이 약해 lineFrom이 못 찾는다. 그때는 칸마다 잰 선으로 본다(bandInward, 2026-12-04)
+  // 흐린 줄은 그 경계에서 바뀌는 칸만으로도 본다(blurAhead, 2026-12-07)
   const blurIn = (horizontal, b, dir, at, from, to) => {
     const c = lineFrom(image, horizontal, b, dir, from, to) || bandInward(image, horizontal, b, dir, from, to);
     if (c && (dir > 0 ? c <= at : c > at + 1)) b = c;
-    for (let k = 0; k < 3 && (dir > 0 ? b + dir <= at : b + dir > at + 1) && snapScore(image, horizontal, b + dir, from, to) > 0; k++) b += dir;
+    const blurry = (e) => snapScore(image, horizontal, e + dir, from, to) > 0 || blurAhead(image, horizontal, e, dir, from, to);
+    for (let k = 0; k < 3 && (dir > 0 ? b + dir <= at : b + dir > at + 1) && blurry(b); k++) b += dir;
     return b;
   };
   // 경계: 줄 길이의 need 넘게 바뀌거나, 그 줄이 누른 곳 반대쪽(away)에 그은 선의 안쪽 끝이면(바뀌는 곳이 LINE_PART 넘게이고 줄의 양 끝 가까이까지
 // 걸쳐 있고(LINE_EXTENT. 표지판 팔각형의 곧은 변, 표 칸 안의 글자 네모, 사진 속 능선은 줄의 일부에만 있다), 끌 때의
-  // 선 바깥쪽 찾기(lineOuter)로 그 너머에 고른 띠와 반대쪽 끝이 있으면). 웹툰 칸의 위 테두리에 말풍선이 걸쳐 테두리가 절반 넘게 가려지면
+  // 선 바깥쪽 찾기(lineEnd)로 그 너머에 고른 띠와 반대쪽 끝이 있으면). 웹툰 칸의 위 테두리에 말풍선이 걸쳐 테두리가 절반 넘게 가려지면
   // 누르기가 위 테두리를 찾지 못하고 그림 끝이나 테두리 바깥쪽까지 잡혔다(2026-12-03, 만든 웹툰 칸 그림. 끌 때는 붙었다)
   // 칸마다 잰 선(bandFrom)이 줄의 양 끝 가까이까지 걸쳐 있어도 된다 (말풍선이 선의 85%쯤을 가리면 보이는 곳이 100px 안팎이라 줄 전체로는
   // 경계가 되지 못했다. 2026-12-04). 그 선은 BAND_RUN px 넘게 끊기지 않고 이어진 곳이 있어야 한다: 망점(작은 점의 줄)이 줄 전체에 걸친
@@ -868,7 +1009,7 @@ export function fitStraight(image, x, y) {
     const band = bandFrom(image, horizontal, b, dir, from, to);
     return Boolean(band) && band.extent >= LINE_EXTENT && band.run >= BAND_RUN;
   };
-  const edgeAt = (horizontal, b, away, from, to, need) => {
+  const lineAt = (horizontal, b, away, from, to, need) => {
     if (straightShare(image, horizontal, b, from, to) >= need) return true;
     if (edgeShare(image, horizontal, b, from, to) < LINE_PART) return false;
     if (snapScore(image, horizontal, b, from, to) > 0 && lineFrom(image, horizontal, b, away, from, to) > 0) return true;
@@ -877,6 +1018,10 @@ export function fitStraight(image, x, y) {
     // 어두운 그림이 네 테두리에 다 닿고 말풍선이 위 테두리의 절반쯤을 가리면 위 테두리를 못 찾고 그림 끝까지 갔다(2026-12-04, 만든 웹툰 그림 27)
     return lineBand(horizontal, b, -away, from, to) && bandInward(image, horizontal, b, -away, from, to) > 0;
   };
+  // 어느 길로 찾은 경계든 바뀌는 화소가 길게 이어진 곳에 있어야 한다(SOLID. 망점의 줄은 아니다)
+  const edgeAt = (horizontal, b, away, from, to, need) => lineAt(horizontal, b, away, from, to, need) && solidShare(image, horizontal, b, from, to) >= SOLID;
+  // rect의 변마다 그 변을 찾은 경계 (blurIn으로 옮기기 전)
+  const raw = {};
   for (let pass = 0; pass < 3; pass++) {
     const need = pass === 0 ? EDGE_SHARE : 0.8;
     const next = { ...rect };
@@ -918,9 +1063,10 @@ export function fitStraight(image, x, y) {
     if (!across(true, at.y0, next.x0, next.x1)) next.y0 = rect.y0;
     if (!across(true, at.y1, next.x0, next.x1)) next.y1 = rect.y1;
     if (next.x0 === rect.x0 && next.x1 === rect.x1 && next.y0 === rect.y0 && next.y1 === rect.y1) break;
+    for (const side of ["x0", "x1", "y0", "y1"]) if (next[side] !== rect[side]) raw[side] = at[side];
     rect = next;
   }
-  rect = innerRect(image, x, y, rect);
+  rect = innerRect(image, x, y, rect, raw);
   if (rect.x0 === 0 && rect.y0 === 0 && rect.x1 === width && rect.y1 === height) return null;
   return { top: rect.y0, bottom: height - rect.y1, left: rect.x0, right: width - rect.x1, how: "straight" };
 }
@@ -988,7 +1134,10 @@ function fitFrame(image, x, y) {
   // (넓히면 액자 바깥의 밝은 턱이 들어와 그것을 선으로 보게 된다)
   const ring = { top: box.y0, bottom: height - 1 - box.y1, left: box.x0, right: width - 1 - box.x1, how: "area" };
   const inner = insideLine(image, x, y, ring, mask);
-  if (inner !== ring) return inner;
+  // 다만 가는 다리로 이어진 덩어리면(bridged) 테두리가 아니다 (2026-12-07): 넓은 칸 아래 나란한 칸 둘 가운데 어두운 칸을 누르면, 그 칸의 바탕이 제
+  // 테두리와 여백에 걸친 말풍선의 검은 둘레를 지나 위 칸·옆 칸의 테두리로 이어져 위 칸의 안쪽이 구멍으로 보이고, 칸 셋을 두른 선의 안쪽(34~1046 ×
+  // 104~1796)이 잡혔다(만든 웹툰 그림 103. 누른 칸은 554~1046 × 904~1796)
+  if (inner !== ring) return bridged(region, width) ? null : inner;
   // 선과 거기 이어진 사진이 아니면 액자여야 한다: 막대 네 변이 비슷하게 두껍다(시험 사진의 액자는 1.8배까지). 칸이 여럿 든 긴 그림에서 검은 머리·
   // 어두운 칸이 검은 테두리와, 칸 사이 여백을 건너는 말풍선의 검은 둘레로 이어져 한 덩어리가 되고 다른 칸의 하늘이 구멍으로 보여, 누르기가 칸 셋을
   // 한꺼번에 잡았다(2026-12-04, 만든 웹툰 그림 64: 위 1828px, 나머지 1px)
