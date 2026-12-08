@@ -100,6 +100,7 @@ p.cr-notice { margin: 10px 0 0; }
 /* 한 사진에서 여러 곳을 자를 때의 곳 단추 */
 .cr-regions { margin-top: 8px; }
 .cr-together { display: inline-flex; margin: 0 0 8px; font-size: 0.88rem; }
+.cr-trim-all { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.88rem; }
 .cr-group li.removing .cr-name { text-decoration: line-through; }
 .cr-remove { flex: none; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 0.82rem; text-decoration: underline; cursor: pointer; }
 /* 폭에 맞춰 보기 (2026-12-01): 긴 사진을 크게 보고 칸 안에서 스크롤한다 */

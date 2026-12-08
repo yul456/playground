@@ -1313,6 +1313,71 @@ export function fitAt(image, x, y, { inside = false } = {}) {
 // 선은 누르기가 쓰는 선 찾기(lineFrom: 끌 때의 선 찾기에 더해 줄 길이의 90% 넘게 걸치고 색이 고른 것)로 본다. 사진 속 무늬를 선으로 보지 않게
 // 엄하게 본 것이라, 선이 거의 다 가려졌거나 선 안쪽이 선과 같은 색이면 null이다
 const INSIDE_FAR = 12;
+// 그림 끝에 붙어 남은 테두리 선 (2026-12-08 사용자 요청: 기능이 덜 됐을 때 자른 사진 가운데 테두리가 애매하게 남은 것이 있다. 선 바깥 그림이
+// 선과 비슷한 색이라 선이 덜 잘린 것 같다고 했다). 선의 바깥쪽 끝이 그림 밖이라 lineFrom·bandInward로는 찾지 못한다(위 3줄만 남은 선,
+// 위 2줄·왼쪽 4줄 선 모두 못 찾았다). 그림 끝(inward 쪽으로 남길 첫 줄)에서 EDGE_CAP줄 안의 경계 b 가운데 그림 끝에 가장 가까운 것으로,
+// b에서 BAND_SAME 넘게 바뀌는 칸마다 b 바깥쪽 줄부터 그림 끝 쪽으로 고른 색(BAND_SAME 안)이 LINE_MAX줄 안에서 그림 끝이나 다른 색에 닿고,
+// 그런 칸이 BAND_MIN개와 줄의 EDGE_SHARE_MIN 넘게이고, 그 칸들의 선 색이 고르고(80%가 가운데 값과 LINE_SAME 안), 그 칸들이 줄 길이의
+// EDGE_EXTENT 넘게 걸쳐 한쪽 끝까지 가고(말풍선이 가린 곳은 빠진다), 그 칸들의 SOLID 넘게가 BAND_RUN 넘게 이어지고(망점이 아니다), 선과 안쪽의 밝기 차가
+// BAND_SAME 넘으면(JPG 색 번짐 줄은 밝기가 같다. bandInward와 같다) 그 선의 안쪽 끝(흐린 줄은 3줄까지 넣는다). 없으면 0.
+// 바뀌는 칸을 EDGE(40)가 아니라 BAND_SAME으로 본다: 어두운 칸(밝기 30쯤)의 검은 선은 안쪽 끝이 40 넘게 바뀌지 않는다(만든 웹툰 그림 102.
+// 선이 다 있으면 바깥쪽 끝에서 칸마다 재어 찾는다, bandInward)
+const EDGE_CAP = 32;
+const EDGE_SHARE_MIN = 0.3;
+const EDGE_EXTENT = 0.5;
+function edgeLine(image, horizontal, inward, from, to) {
+  const { width, height, data } = image;
+  const size = horizontal ? height : width;
+  const idx = (row, k) => (horizontal ? (row * width + k) * 4 : (k * width + row) * 4);
+  const luma = (i) => data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+  const e = inward > 0 ? 0 : size;
+  const strength = (b) => snapScore(image, horizontal, b, from, to);
+  for (let j = 1; j <= EDGE_CAP && j < size / 4; j++) {
+    let b = e + inward * j;
+    // 선 쪽 첫 줄 (위·왼쪽이면 b − 1, 아래·오른쪽이면 b)
+    const first = inward > 0 ? b - 1 : b;
+    const ks = [];
+    const starts = [];
+    const ends = [];
+    for (let k = from; k < to; k++) {
+      const p0 = idx(first, k);
+      if (maxStep(data, p0, idx(first + inward, k)) <= BAND_SAME) continue;
+      let r = first - inward;
+      while (Math.abs(r - first) <= LINE_MAX && r >= 0 && r < size && maxStep(data, idx(r, k), p0) <= BAND_SAME) r -= inward;
+      if (Math.abs(r - first) > LINE_MAX) continue;
+      ks.push(k);
+      starts.push(p0);
+      ends.push(idx(first + inward, k));
+    }
+    if (ks.length < Math.max(BAND_MIN, (to - from) * EDGE_SHARE_MIN)) continue;
+    const color = [0, 1, 2].map((ch) => starts.map((i) => data[i + ch]).sort((a, z) => a - z)[starts.length >> 1]);
+    const even = [];
+    for (let n = 0; n < ks.length; n++) if (near(data, starts[n], color, LINE_SAME)) even.push(n);
+    if (even.length < ks.length * 0.8) continue;
+    // 걸친 곳: 줄의 EDGE_EXTENT 넘게 걸치고 한쪽 끝(8px이나 줄의 2% 안)까지 간다. lineFrom처럼 LINE_EXTENT(90%)를 바랐더니 말풍선이 모서리에 걸친
+    // 칸(만든 웹툰 그림 02·102)을 못 찾았다
+    const lo = ks[even[0]] - from;
+    const hi = to - 1 - ks[even[even.length - 1]];
+    const end = Math.max(8, (to - from) * 0.02);
+    if ((to - from - lo - hi) / (to - from) < EDGE_EXTENT || (lo > end && hi > end)) continue;
+    let solid = 0;
+    for (let n = 0, run = 1; n < even.length; n++) {
+      const joined = n + 1 < even.length && ks[even[n + 1]] === ks[even[n]] + 1;
+      if (joined) run++;
+      else {
+        if (run >= BAND_RUN) solid += run;
+        run = 1;
+      }
+    }
+    if (solid < even.length * SOLID) continue;
+    const contrast = even.map((n) => Math.abs(luma(starts[n]) - luma(ends[n]))).sort((a, z) => a - z)[even.length >> 1];
+    if (contrast <= BAND_SAME) continue;
+    for (let n = 0; n < 3 && strength(b + inward) > 0; n++) b += inward;
+    return b;
+  }
+  return 0;
+}
+
 export function borderState(image, crop, outer = false) {
   const { width, height } = image;
   const out = {};
@@ -1397,6 +1462,22 @@ export function borderState(image, crop, outer = false) {
       rows: kept,
       fix: side === "top" || side === "left" ? best.inner : size - best.inner,
     };
+  }
+  // 선을 못 찾은(상관없는 선만 찾은) 변의 자를 줄이 그림 끝이면 그림 끝에 붙어 남은 선을 찾는다 (edgeLine, 2026-12-08. 안쪽 기준만).
+  // 상관없는 선만 찾은 변도 본다: 위 테두리에 걸친 말풍선의 가장자리 같은 선이 찾아져 그림 끝의 선을 보지 않았다(만든 웹툰 그림 02·05·06)
+  if (!outer) {
+    for (const side of ["top", "bottom", "left", "right"]) {
+      if (out[side] || crop[side] !== 0) continue;
+      const horizontal = side === "top" || side === "bottom";
+      const size = horizontal ? height : width;
+      const inward = side === "top" || side === "left" ? 1 : -1;
+      const from = horizontal ? crop.left : crop.top;
+      const to = horizontal ? width - crop.right : height - crop.bottom;
+      if (to - from < 16 || (horizontal ? height - crop.top - crop.bottom : width - crop.left - crop.right) < 16) continue;
+      const inner = edgeLine(image, horizontal, inward, from, to);
+      const fix = inward > 0 ? inner : size - inner;
+      if (inner) out[side] = { state: "left", rows: fix, fix };
+    }
   }
   return out;
 }

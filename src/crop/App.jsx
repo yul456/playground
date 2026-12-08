@@ -196,6 +196,9 @@ export default function App() {
   // [{ photoId, handle: 옮긴 원본, dir: 원래 폴더, name: 원래 이름, made: 원본 자리에 저장한 조각 이름들 }]
   const [lastMoves, setLastMoves] = useState(null);
   const [notice, setNotice] = useState("");
+  // 모든 사진에서 남은 테두리 빼기 (2026-12-08): 하는 중이면 { done, total }, 끝난 뒤 알림
+  const [trimming, setTrimming] = useState(null);
+  const [trimNote, setTrimNote] = useState("");
   const [editorNote, setEditorNote] = useState("");
   const runRef = useRef(0);
   // 되돌리기: [{ photoId, key, own, set: 그 사진의 자를 곳들, region: 고치던 곳 }] (고치기 전의 값). 마지막으로 남긴 때
@@ -215,7 +218,7 @@ export default function App() {
   const savingRef = useRef(null);
   const folderInput = useRef(null);
   const fileInput = useRef(null);
-  const busy = status === "reading" || status === "saving";
+  const busy = status === "reading" || status === "saving" || Boolean(trimming);
   // 칸에는 친 그대로 두고(빈칸·지우기를 칠 수 있게), 쓸 때 파일 이름에 못 쓰는 글자를 뺀다
   const folderName = cleanName(settings.folderName) || DEFAULT_FOLDER;
   const suffix = cleanName(settings.suffix);
@@ -515,6 +518,14 @@ export default function App() {
     recordedRef.current = 0;
     lastKindRef.current = "";
     if (!entry) return;
+    // 모든 사진에서 남은 테두리 빼기는 사진마다의 전 값을 한꺼번에 돌려놓는다
+    if (entry.batch) {
+      const back = new Map(entry.batch.map((b) => [b.photoId, b]));
+      setPhotos((list) => list.map((p) => (back.has(p.id) ? { ...p, own: back.get(p.id).own, ownMore: back.get(p.id).ownMore } : p)));
+      setEditorNote(`${number(entry.batch.length)}장의 테두리 빼기를 되돌렸습니다.`);
+      setTrimNote("");
+      return;
+    }
     applySet(entry.photoId, entry.key, entry.own, entry.set);
     setCurrentId(entry.photoId);
     setRegion(entry.region);
@@ -641,6 +652,49 @@ export default function App() {
     }
     changeCropRef.current(found);
     setEditorNote(`${outer ? "잘린 테두리 선을 살려 선 바깥쪽" : "남은 테두리 선을 빼고 선 안쪽"}에 맞췄습니다. 되돌리려면 Ctrl+Z(맥은 ⌘+Z).`);
+  }
+
+  // 목록의 모든 사진에서 남은 테두리 선을 뺀다 (2026-12-08 사용자 요청: 전에 자른 사진 가운데 테두리가 애매하게 남은 것들을 버튼 하나로).
+  // 사진마다 자를 곳(여러 곳이면 모두)에 "남은 테두리 빼기"와 같은 것(trimBorders, 안쪽 기준)을 쓴다. 바뀐 사진은 그 사진만 따로 자르기로 둔다
+  // (같은 크기라도 남은 테두리는 사진마다 다르다). 저장은 하지 않는다. 되돌리기 한 단계로 모두 돌려놓는다.
+  // 화소가 SNAP_PIXELS를 넘는 사진은 고치는 칸에서처럼 보지 않는다
+  async function trimAllBorders() {
+    const list = photos.filter((p) => p.size && !p.moved && !p.remove);
+    if (!list.length) return;
+    setTrimNote("");
+    setTrimming({ done: 0, total: list.length });
+    const changed = [];
+    let big = 0;
+    let failed = 0;
+    for (const [n, photo] of list.entries()) {
+      if (photo.size.width * photo.size.height > SNAP_PIXELS) big++;
+      else {
+        const image = await (pixelsRef.current?.id === photo.id ? Promise.resolve(pixelsRef.current.image) : photo.load().then(pixelsOf)).catch(() => null);
+        if (!image) failed++;
+        else {
+          const set = regionsOf(photo);
+          const next = set.map((crop) => trimBorders(image, crop) ?? crop);
+          if (next.some((crop, k) => crop !== set[k])) changed.push({ photo, next });
+        }
+      }
+      setTrimming({ done: n + 1, total: list.length });
+    }
+    setTrimming(null);
+    if (changed.length) {
+      historyRef.current.push({ batch: changed.map(({ photo }) => ({ photoId: photo.id, own: photo.own, ownMore: photo.ownMore })) });
+      if (historyRef.current.length > HISTORY) historyRef.current.shift();
+      setHistoryCount(historyRef.current.length);
+      lastKindRef.current = "";
+      const next = new Map(changed.map(({ photo, next }) => [photo.id, next]));
+      setPhotos((all) => all.map((p) => (next.has(p.id) ? { ...p, own: next.get(p.id)[0], ownMore: next.get(p.id).slice(1) } : p)));
+    }
+    setTrimNote(
+      [
+        changed.length ? `${number(changed.length)}장에서 남은 테두리를 뺐습니다(되돌리려면 Ctrl+Z, 맥은 ⌘+Z).` : "테두리가 남은 사진이 없습니다.",
+        big ? `너무 큰 사진 ${number(big)}장은 보지 않았습니다.` : "",
+        failed ? `${number(failed)}장은 열지 못했습니다.` : "",
+      ].filter(Boolean).join(" "),
+    );
   }
 
   // 둘레의 바탕색 여백을 걷어 낸다
@@ -1157,6 +1211,12 @@ export default function App() {
               <input type="checkbox" checked={together} disabled={status === "saving"} onChange={(e) => setTogether(e.target.checked)} />
               같은 크기 사진은 함께 자르기
             </label>
+            <div className="cr-trim-all">
+              <button type="button" className="secondary" onClick={trimAllBorders} disabled={busy} title="모든 사진에서 가장자리에 남은 테두리 선을 찾아 그 선 안쪽으로 자를 곳을 정합니다. 저장은 저장하기로 합니다">
+                {trimming ? `테두리 찾는 중… ${number(trimming.done)}/${number(trimming.total)}` : "모든 사진 남은 테두리 빼기"}
+              </button>
+              {trimNote && <span className="cr-muted">{trimNote}</span>}
+            </div>
             <div className="cr-list">
               {groups.map((group) => {
                 const groupCrop = group.size ? clampCrop(crops[group.key] ?? ZERO, group.size.width, group.size.height) : ZERO;
