@@ -1325,14 +1325,26 @@ const INSIDE_FAR = 12;
 const EDGE_CAP = 32;
 const EDGE_SHARE_MIN = 0.3;
 const EDGE_EXTENT = 0.5;
+// 그림 끝의 띠가 선 앞의 흰 여백이면(선 바깥 바탕까지 남은 사진) 여백을 뺀 자리에서 한 번 더, 그 자리까지 고른 띠(LINE_MAX줄 안)를 찾는다.
+// 아래(borderState)의 선 찾기로는 JPG의 빨강(시험의 L07)·여백이 어두운 #333 선(L25)을 찾지 못해 여백만 빼고 선이 남았다(고치기 전부터 그랬다)
 function edgeLine(image, horizontal, inward, from, to) {
+  const outer = edgeBand(image, horizontal, inward, from, to, inward > 0 ? 0 : horizontal ? image.height : image.width, false);
+  // 앞의 띠가 2줄 이하면 여백으로 보지 않는다: 매트 속 사진을 누른 곳만 잘라 낸 그림(test-samples의 액자 속 사진)에서 사진 끝의 2줄 뒤 띠를 또 찾아 2~4줄 더 깎았다
+  const rows = inward > 0 ? outer : (horizontal ? image.height : image.width) - outer;
+  return outer && ((rows >= 3 && edgeBand(image, horizontal, inward, from, to, outer, true)) || outer);
+}
+
+// e(그림 끝이나 앞의 띠를 뺀 자리)에서 안쪽으로 찾는다. whole이면 띠가 e까지 고른 칸만 센다(아니면 그림 끝이나 다른 색에서 멈춰도 된다)
+function edgeBand(image, horizontal, inward, from, to, e, whole) {
   const { width, height, data } = image;
   const size = horizontal ? height : width;
   const idx = (row, k) => (horizontal ? (row * width + k) * 4 : (k * width + row) * 4);
   const luma = (i) => data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-  const e = inward > 0 ? 0 : size;
   const strength = (b) => snapScore(image, horizontal, b, from, to);
-  for (let j = 1; j <= EDGE_CAP && j < size / 4; j++) {
+  // 띠의 끝 줄 (그림 끝 쪽)
+  const last = inward > 0 ? e : e - 1;
+  const inBand = (r) => (inward > 0 ? r >= last : r <= last);
+  for (let j = 1; j <= (whole ? LINE_MAX : EDGE_CAP) && j < size / 4; j++) {
     let b = e + inward * j;
     // 선 쪽 첫 줄 (위·왼쪽이면 b − 1, 아래·오른쪽이면 b)
     const first = inward > 0 ? b - 1 : b;
@@ -1343,8 +1355,9 @@ function edgeLine(image, horizontal, inward, from, to) {
       const p0 = idx(first, k);
       if (maxStep(data, p0, idx(first + inward, k)) <= BAND_SAME) continue;
       let r = first - inward;
-      while (Math.abs(r - first) <= LINE_MAX && r >= 0 && r < size && maxStep(data, idx(r, k), p0) <= BAND_SAME) r -= inward;
-      if (Math.abs(r - first) > LINE_MAX) continue;
+      while (Math.abs(r - first) <= LINE_MAX && inBand(r) && maxStep(data, idx(r, k), p0) <= BAND_SAME) r -= inward;
+      // whole이면 e까지 고르되, e 바로 앞의 흐린 두 줄은 봐준다(JPG의 빨간 선은 색이 두 줄쯤 번진다)
+      if (Math.abs(r - first) > LINE_MAX || (whole && inBand(r - 2 * inward))) continue;
       ks.push(k);
       starts.push(p0);
       ends.push(idx(first + inward, k));
@@ -1369,10 +1382,11 @@ function edgeLine(image, horizontal, inward, from, to) {
         run = 1;
       }
     }
-    if (solid < even.length * SOLID) continue;
     const contrast = even.map((n) => Math.abs(luma(starts[n]) - luma(ends[n]))).sort((a, z) => a - z)[even.length >> 1];
+    if (solid < even.length * SOLID) continue;
     if (contrast <= BAND_SAME) continue;
-    for (let n = 0; n < 3 && strength(b + inward) > 0; n++) b += inward;
+    // 흐린 줄도 줄 전체에 길게 이어져야 한다(SOLID): 망점이 선에 닿은 JPG에서 선 다음의 점 줄까지 2~3줄 더 깎았다(시험의 L16)
+    for (let n = 0; n < 3 && strength(b + inward) > 0 && solidShare(image, horizontal, b + inward, from, to) >= SOLID; n++) b += inward;
     return b;
   }
   return 0;
@@ -1392,6 +1406,17 @@ export function borderState(image, crop, outer = false) {
     out[side] = null;
     if (to - from < 16 || (horizontal ? height - crop.top - crop.bottom : width - crop.left - crop.right) < 16) continue;
     const strength = (b) => snapScore(image, horizontal, b, from, to);
+    // 자를 줄이 그림 끝이면 먼저 그림 끝에 붙어 남은 선을 찾는다 (edgeLine, 2026-12-08. 안쪽 기준만). 아래처럼 찾으면 남은 선은 바깥쪽 끝이 그림
+    // 밖이라 못 찾고, 위 테두리에 걸친 말풍선의 가장자리 같은 상관없는 선(만든 웹툰 그림 02·05·06)이나, 남은 선 1줄 바로 안쪽의 망점 줄을 선으로
+    // 보아(JPG 70, 시험의 L16) 그 선만큼 더 깎았다
+    if (!outer && crop[side] === 0) {
+      const inner = edgeLine(image, horizontal, inward, from, to);
+      if (inner) {
+        const fix = inward > 0 ? inner : size - inner;
+        out[side] = { state: "left", rows: fix, fix };
+        continue;
+      }
+    }
     // e 가까이의 선을 찾는다: 경계마다 그것이 선의 안쪽 끝(선이 바깥쪽에)인지 바깥쪽 끝(선이 안쪽에)인지 본다. 어두운 바탕이면 안쪽 끝이
     // 약해 안쪽 끝으로는 못 찾을 때가 있다(만든 웹툰 칸 5·9). 선은 { outer, inner }: 바깥쪽 끝과 안쪽 끝(흐린 줄 다음) 경계
     // 거리가 같은 선이 둘이면 먼저 본 것을 쓴다. 안쪽 기준은 바깥쪽부터(잘라 낼 쪽에서 들어오며 만나는 선), 바깥쪽 기준은 안쪽부터(남길 그림에서
@@ -1400,7 +1425,9 @@ export function borderState(image, crop, outer = false) {
     let best = null;
     for (let k = -(INSIDE_FAR + LINE_MAX + 3); k <= INSIDE_FAR + LINE_MAX + 3; k++) {
       const b = e + inward * (outer ? -k : k);
-      if (b < 1 || b > size - 1 || strength(b) <= 0) continue;
+      // 바뀌는 화소가 길게 이어진 경계만 본다(SOLID, 누르기의 edgeAt과 같다. 2026-12-08): 망점이 칸 전체에 든 사진을 칸 안쪽만 잘라 내도
+      // 그림 끝 가까이의 점 줄을 선으로 보아 위·왼쪽 5줄, 아래 7줄을 더 깎았다(모든 사진 남은 테두리 빼기 시험의 L16. 고치기 전부터 그랬다)
+      if (b < 1 || b > size - 1 || strength(b) <= 0 || solidShare(image, horizontal, b, from, to) < SOLID) continue;
       // b 바깥쪽의 선(b가 그 안쪽 끝)과 b 안쪽의 선(b가 그 바깥쪽 끝)을 다 본다. 같은 b에 둘 다 있으면(칸 둘 사이의 좁은 여백과 그 옆 칸의
       // 테두리. 2026-12-04, 만든 웹툰 그림 55) 위와 같은 차례로 먼저 본 것을 쓴다
       let outerAt = lineFrom(image, horizontal, b, -inward, from, to);
@@ -1423,7 +1450,8 @@ export function borderState(image, crop, outer = false) {
       }
       for (const line of outer ? [ahead, behind] : [behind, ahead]) {
         if (!line) continue;
-        for (let n = 0; n < 3 && strength(line.inner + inward) > 0; n++) line.inner += inward;
+        // 흐린 줄은 줄 전체에 길게 이어져야 한다(SOLID, 2026-12-08): 망점이 선에 닿은 JPG에서 선 다음의 점 줄까지 넣어 3~4줄 더 깎았다(시험의 L16)
+        for (let n = 0; n < 3 && strength(line.inner + inward) > 0 && solidShare(image, horizontal, line.inner + inward, from, to) >= SOLID; n++) line.inner += inward;
         // 바깥쪽 끝도 흐리면 흐린 줄을 선에 넣는다 (바깥쪽 기준일 때 흐린 줄이 잘리지 않게)
         for (let n = 0; n < 3 && strength(line.outer - inward) > 0; n++) line.outer -= inward;
         // e에서 선(바깥쪽 끝 ~ 안쪽 끝)까지의 거리. e가 선 안이면 0
@@ -1462,22 +1490,6 @@ export function borderState(image, crop, outer = false) {
       rows: kept,
       fix: side === "top" || side === "left" ? best.inner : size - best.inner,
     };
-  }
-  // 선을 못 찾은(상관없는 선만 찾은) 변의 자를 줄이 그림 끝이면 그림 끝에 붙어 남은 선을 찾는다 (edgeLine, 2026-12-08. 안쪽 기준만).
-  // 상관없는 선만 찾은 변도 본다: 위 테두리에 걸친 말풍선의 가장자리 같은 선이 찾아져 그림 끝의 선을 보지 않았다(만든 웹툰 그림 02·05·06)
-  if (!outer) {
-    for (const side of ["top", "bottom", "left", "right"]) {
-      if (out[side] || crop[side] !== 0) continue;
-      const horizontal = side === "top" || side === "bottom";
-      const size = horizontal ? height : width;
-      const inward = side === "top" || side === "left" ? 1 : -1;
-      const from = horizontal ? crop.left : crop.top;
-      const to = horizontal ? width - crop.right : height - crop.bottom;
-      if (to - from < 16 || (horizontal ? height - crop.top - crop.bottom : width - crop.left - crop.right) < 16) continue;
-      const inner = edgeLine(image, horizontal, inward, from, to);
-      const fix = inward > 0 ? inner : size - inner;
-      if (inner) out[side] = { state: "left", rows: fix, fix };
-    }
   }
   return out;
 }
