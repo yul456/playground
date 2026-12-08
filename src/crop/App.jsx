@@ -711,7 +711,21 @@ export default function App() {
     setEditorNote("바깥 여백을 걷어 냈습니다.");
   }
 
-  const usable = photos.filter((p) => p.size);
+  // 크기마다 묶은 목록 (처음 나온 차례). 열지 못한 사진은 맨 뒤에
+  const groups = [];
+  for (const photo of photos) {
+    const key = photo.size ? keyOf(photo) : "error";
+    let group = groups.find((g) => g.key === key);
+    if (!group) {
+      group = { key, size: photo.size, photos: [] };
+      groups.push(group);
+    }
+    group.photos.push(photo);
+  }
+  groups.sort((a, b) => (a.key === "error") - (b.key === "error"));
+
+  // 왼쪽 목록에 보이는 차례 (PageUp·PageDown, Delete 뒤 다음 사진, 앞 사진처럼이 따른다). 전에는 이름순이라 크기가 섞이면 목록에서 건너뛰었다 (2026-12-08)
+  const usable = groups.filter((g) => g.key !== "error").flatMap((g) => g.photos);
   // JPG의 저장된 품질 (shared/jpegQuality.js). 원본 자리에 저장한 사진은 바뀐 파일을 다시 읽는다
   const qualityKey = (photo) => `${photo.id}${results[photo.id] ? "|saved" : ""}`;
   const qualities = useJpegQualities(
@@ -1036,19 +1050,6 @@ export default function App() {
       setStatus("ready");
     }
   }
-
-  // 크기마다 묶은 목록 (처음 나온 차례). 열지 못한 사진은 맨 뒤에
-  const groups = [];
-  for (const photo of photos) {
-    const key = photo.size ? keyOf(photo) : "error";
-    let group = groups.find((g) => g.key === key);
-    if (!group) {
-      group = { key, size: photo.size, photos: [] };
-      groups.push(group);
-    }
-    group.photos.push(photo);
-  }
-  groups.sort((a, b) => (a.key === "error") - (b.key === "error"));
 
   const chosen = photos.filter((p) => p.checked && p.size && !p.remove && !p.moved);
   // 지우기로 표시한 사진 (저장할 때 "지운 사진" 폴더로 옮긴다)
