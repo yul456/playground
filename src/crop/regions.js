@@ -630,34 +630,45 @@ function longestRun({ width, height, data }, horizontal, b, from, to, ramps = tr
   return to > from ? best / (to - from) : 0;
 }
 
-// 경계 b에서 색이 바뀌는 화소 가운데 BAND_RUN px 넘게 끊이지 않고 이어진 곳(longestRun처럼 2화소까지 끊긴 것은 이어진 것으로 본다)에 든 몫
+// 경계 b에서 색이 바뀌는 화소 가운데 BAND_RUN px 넘게 이어진 곳에 든 몫. 끊기지 않고 바뀌는 조각들 사이의 1px 틈은 이어진 것으로 보고,
+// 2px 틈은 양쪽 조각이 모두 4px(틈의 두 배) 이상일 때만 이어진 것으로 본다 (2026-12-08. 전에는 longestRun처럼 2px 틈을 늘 이었다).
+// 690폭으로 줄인 그림의 망점은 점 2~3px·틈 2~3px이라 2px 틈으로 이어져 망점 줄의 몫이 0.62~0.76이 되고, 누르기가 망점 안에서 멈췄다
+// (만든 웹툰 그림 128: 28~662 × 193~200 등. 이제 0). 망점이 닿은 테두리의 끝은 틈이 1px뿐이거나(그림 112 왼쪽: 조각 1~15px·틈은 모두 1px)
+// 조각이 틈보다 훨씬 길어(그림 125 왼쪽·127 아래: 조각 6px·틈 2px) 그대로 1.00이다. 1px 틈만 이으면 뒤의 둘이 0이 되어 테두리를 놓친다
 function solidShare({ width, height, data }, horizontal, b, from, to) {
   const s = horizontal ? width * 4 : 4;
   const size = horizontal ? height : width;
   let changed = 0;
   let solid = 0;
-  // 지금 이어진 곳의 길이(끊긴 화소도 센다)와 그 안의 바뀐 화소 수
+  // 지금 이어진 곳의 길이(틈도 센다)와 그 안의 바뀐 화소 수, 앞 조각의 길이와 끝난 자리
   let run = 0;
   let count = 0;
-  let gap = 0;
-  const close = () => {
-    if (run >= BAND_RUN) solid += count;
-    run = 0;
-    count = 0;
-    gap = 0;
+  let before = 0;
+  let end = 0;
+  // 지금 조각의 길이
+  let piece = 0;
+  const add = (k) => {
+    const gap = k - piece - end;
+    if (!before || !(gap === 1 || (gap === 2 && before >= 4 && piece >= 4))) {
+      if (run >= BAND_RUN) solid += count;
+      run = 0;
+      count = 0;
+    } else run += gap;
+    run += piece;
+    count += piece;
+    changed += piece;
+    before = piece;
+    end = k;
+    piece = 0;
   };
   for (let k = from; k < to; k++) {
     const i = horizontal ? (b * width + k) * 4 : (k * width + b) * 4;
     const m = maxStep(data, i, i - s);
-    if (m > EDGE || (m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size))) {
-      changed++;
-      count++;
-      run += gap + 1;
-      gap = 0;
-    } else if (run && gap < 2) gap++;
-    else close();
+    if (m > EDGE || (m >= RAMP_STEP && splitEdge(data, i, i - s, s, b, size))) piece++;
+    else if (piece) add(k);
   }
-  close();
+  if (piece) add(to);
+  if (run >= BAND_RUN) solid += count;
   return changed ? solid / changed : 0;
 }
 
@@ -790,7 +801,9 @@ function innerRect(image, x, y, rect, raw = {}) {
 // 줄 전체로는 선처럼 보였다(왼쪽 큰 사진의 줄들이 평균을 비슷하게 만든다)
 function lineFrom(image, horizontal, b, dir, from, to) {
   const c = lineEnd(image, horizontal, b, dir, from, to, (at) => snapScore(image, horizontal, at, from, to));
-  if (!c) return 0;
+  // 선의 반대쪽 끝도 바뀌는 화소가 길게 이어진 경계여야 한다(SOLID, 2026-12-08): 720폭을 늘린 그림에서 테두리 안쪽의 망점 석 줄(23줄)이, 가운데 줄이
+  // 흰 고른 띠로 보여 아래 테두리 안쪽 끝(1416)에서 망점 줄(1393, 이어진 몫 0)까지가 선이 되고 누르기가 23줄을 더 깎았다(만든 웹툰 그림 127)
+  if (!c || solidShare(image, horizontal, c, from, to) < SOLID) return 0;
   const { width, height, data } = image;
   const mid = Math.floor((b + c - 1) / 2);
   const s = horizontal ? width * 4 : 4;
@@ -1018,8 +1031,11 @@ export function fitStraight(image, x, y) {
     // 어두운 그림이 네 테두리에 다 닿고 말풍선이 위 테두리의 절반쯤을 가리면 위 테두리를 못 찾고 그림 끝까지 갔다(2026-12-04, 만든 웹툰 그림 27)
     return lineBand(horizontal, b, -away, from, to) && bandInward(image, horizontal, b, -away, from, to) > 0;
   };
-  // 어느 길로 찾은 경계든 바뀌는 화소가 길게 이어진 곳에 있어야 한다(SOLID. 망점의 줄은 아니다)
-  const edgeAt = (horizontal, b, away, from, to, need) => lineAt(horizontal, b, away, from, to, need) && solidShare(image, horizontal, b, from, to) >= SOLID;
+  // 어느 길로 찾은 경계든 바뀌는 화소가 길게 이어진 곳에 있어야 한다(SOLID. 망점의 줄은 아니다). 값싼 것부터 본다(2026-12-08. 결과는 같다):
+  // 어느 길이든 바뀌는 곳이 LINE_PART는 넘어야 하고, 망점 줄은 선 찾기(lineAt)까지 가지 않는다. 망점이 칸 전체를 덮은 그림은 줄마다 선 찾기를
+  // 다 해 보느라 누르기 한 번이 0.4~0.9초였다(만든 웹툰 그림 117~137)
+  const edgeAt = (horizontal, b, away, from, to, need) =>
+    edgeShare(image, horizontal, b, from, to) >= LINE_PART && solidShare(image, horizontal, b, from, to) >= SOLID && lineAt(horizontal, b, away, from, to, need);
   // rect의 변마다 그 변을 찾은 경계 (blurIn으로 옮기기 전)
   const raw = {};
   for (let pass = 0; pass < 3; pass++) {
