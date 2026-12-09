@@ -803,6 +803,7 @@ const OPEN_PREFIX = "open:"; // 주소 열기 메뉴의 id는 이 뒤에 주소�
 const CLIP_SEARCH = "clip-search:"; // 빈 곳의 구글 검색 (뒤에 붙일 말)
 const CLIP_OPEN = "clip-open:"; // 빈 곳의 주소 열기 (뒤에 주소)
 const CLIP_TEXT = "(복사한 글)"; // 크롬 메뉴는 고른 글(%s)만 메뉴 글에 넣어 보일 수 있어서 복사한 글 자리는 이렇게 적는다
+const FRAME_LENS = "frame-lens";
 const FRAME_VIEW = "frame-view";
 const FRAME_SAVE = "frame-save";
 // 사진·영상 장면 메뉴는 영상·그림 위, 링크 위(네이버처럼 사진 칸 전체가 링크인 곳), 빈 곳에서 보인다. 영상이나 사진 위에 막을 덮은 사이트가
@@ -844,6 +845,7 @@ function buildMenus() {
       const items = [
         ...searchMenus(words, templates),
         { id: MENU_ID, title: "열린 탭 받기 목록에 넣기", contexts: ["link"] },
+        { id: FRAME_LENS, title: "사진·영상 장면 구글 렌즈로 찾기", contexts: FRAME_CONTEXTS, documentUrlPatterns },
         { id: FRAME_VIEW, title: "사진·영상 장면 새 탭에 띄우기", contexts: FRAME_CONTEXTS, documentUrlPatterns },
         { id: FRAME_SAVE, title: "사진·영상 장면 저장", contexts: FRAME_CONTEXTS, documentUrlPatterns },
         { id: "hide-once", title: "이 부분 숨기기", contexts: HIDE_CONTEXTS, documentUrlPatterns },
@@ -1048,13 +1050,51 @@ async function saveShotFromMenu(info, tab) {
 // 확장 프로그램의 탭(frame-view.html)에 띄우고, 사용자가 그 그림을 오른쪽 클릭해 크롬의 구글 이미지 검색을 쓴다.
 // 그림은 탭이 달라고 할 때까지만 들고 있다가 한 번 넘기고 버린다(크면 수십 MB라 저장소에 두지 않는다)
 const shownFrames = new Map();
-async function viewShotFromMenu(info, tab) {
-  const shot = await shotFromMenu(info, tab);
-  if (!shot) return;
+async function showShot(shot, tab, lensNote = "") {
   const id = crypto.randomUUID();
   const label = shot.kind === "photo" ? `${shot.base}.${shot.ext}` : timeLabel(shot.time);
-  shownFrames.set(id, { url: shot.url, width: shot.width, height: shot.height, title: shot.title, label, kind: shot.kind, screen: Boolean(shot.screen) });
+  shownFrames.set(id, { url: shot.url, width: shot.width, height: shot.height, title: shot.title, label, kind: shot.kind, screen: Boolean(shot.screen), lensNote });
   await openNextTo(chrome.runtime.getURL(`frame-view.html?id=${id}`), tab);
+}
+async function viewShotFromMenu(info, tab) {
+  const shot = await shotFromMenu(info, tab);
+  if (shot) await showShot(shot, tab);
+}
+
+// 구글이 받아 갈 수 있는 주소인지. 이 컴퓨터(localhost, 127.x), 사내 망의 IP, 점이 없는 이름(사내 서버)은 구글이 받지 못하고 주소만 구글에 간다.
+// 사내 망이어도 보통 도메인 이름을 쓰면 가려내지 못한다
+function publicAddress(url) {
+  let host;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    host = u.hostname;
+  } catch {
+    return false;
+  }
+  if (!host.includes(".") || host.endsWith(".local")) return false;
+  return !/^(127|10|0)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(host);
+}
+
+// "사진·영상 장면 구글 렌즈로 찾기"(1.45.0, 2026-12-09 사용자 요청): 사진은 주소를 구글 렌즈에 넘겨 바로 찾는다(lens.google.com/uploadbyurl.
+// 파일을 올리지 않아서 확장 프로그램이 올린 그림을 막는 것(403)과 상관없다). 구글이 그 주소에서 직접 받으므로, 확장 프로그램이 쿠키 없이 받아 본 주소
+// (썸네일이면 안에 든 원본)만 넘긴다. 영상 장면, 화면에서 잘라 낸 사진, 주소가 없거나 구글이 받을 수 없는 주소의 사진은 새 탭에 띄우고 까닭을 적는다
+async function lensShotFromMenu(info, tab) {
+  const shot = await shotFromMenu(info, tab);
+  if (!shot) return;
+  if (shot.kind === "photo" && !shot.screen && publicAddress(shot.source)) {
+    await openNextTo(`https://lens.google.com/uploadbyurl?url=${encodeURIComponent(shot.source)}`, tab);
+    return;
+  }
+  const why =
+    shot.kind === "video"
+      ? "영상 장면은 주소가 없어"
+      : shot.screen
+        ? "화면에서 잘라 낸 그림이라"
+        : /^https?:/i.test(shot.source)
+          ? "구글이 받을 수 없는 주소(이 컴퓨터나 사내 망)라"
+          : "주소가 없는 그림이라";
+  await showShot(shot, tab, `${why} 구글 렌즈로 바로 넘기지 못하고 여기 띄웠습니다.`);
 }
 
 // options.clipboardText: 시험이 클립보드 대신 넣는 글 (크롬은 info, tab만 준다)
@@ -1079,6 +1119,7 @@ function onMenuClick(info, tab, options = {}) {
   }
   if (id in HIDE_MENU) return hideFromMenu(info, tab);
   if (id === MENU_ID) return addLinkFromMenu(info, tab);
+  if (id === FRAME_LENS) return lensShotFromMenu(info, tab);
   if (id === FRAME_VIEW) return viewShotFromMenu(info, tab);
   if (id === FRAME_SAVE) return saveShotFromMenu(info, tab);
   return undefined;
