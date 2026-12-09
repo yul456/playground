@@ -6,9 +6,10 @@
 //   JPG 한 장에 담기에 너무 길면 여러 장으로 나뉘어 와서 "제목_1.jpg", "제목_2.jpg" …로 받는다
 import { parseUrl } from "./addresses.js";
 import { linkTextOf, showToast } from "./collect.js";
+import { FRAME_FOLDER, framePath, grabAt, photoPath, photoUrls, timeLabel } from "./frame.js";
 import { OPEN_GAPS, OPEN_MAX } from "./core.js";
 import { HIDE_KEY, HIDE_SITE_MAX, HIDE_SITES_MAX, loadHideRules, rulesOf, syncHideScripts, validRule, validSite } from "./hide-sites.js";
-import { BASE_FOLDER, extFromMime, extFromName, extFromUrl, originalBase, videoBase, videoExtFromMime, videoExtFromName, videoExtFromUrl, videoMime } from "./names.js";
+import { BASE_FOLDER, cleanFolderName, extFromMime, extFromName, extFromUrl, originalBase, videoBase, videoExtFromMime, videoExtFromName, videoExtFromUrl, videoMime } from "./names.js";
 import { OPEN_IN, applyOpenIn, loadOpenIn, saveOpenIn } from "./opener.js";
 import { OPENED_KEY, OPENING_KEY, QUEUE_KEY, QUEUE_MAX } from "./queue.js";
 import { PLAIN_KEY, SEARCH_KEY, cleanSelection, loadMarks, loadSearchList, searchUrl } from "./search-words.js";
@@ -793,6 +794,7 @@ function onHideMessage(message, sender, reply) {
 //   "열기: 주소" (정해 둔 주소의 자리에 고른 글을 소문자로 바꿔 넣는다. 1.22.0. url-templates.js)
 // - 빈 곳(고른 글자가 없을 때): 같은 구글 검색·주소 열기를 같은 자리에 "(복사한 글)"로. 고른 글 대신 클립보드의 글을 쓴다 (1.23.0, readClipboard)
 // - 링크: "열린 탭 받기 목록에 넣기". 넣었는지는 그 페이지 아래쪽에 잠깐 글로 알린다 (툴바 배지는 받기 진행을 보이는 데 쓴다)
+// - 사진·영상 위, 링크, 빈 곳: "사진·영상 장면 새 탭에 띄우기"·"사진·영상 장면 저장" (1.44.0, frame.js)
 // - 어디서나: "이 부분 숨기기"·"이 부분 늘 숨기기" (1.20.0)
 // 한 확장 프로그램의 메뉴가 둘 이상 보이면 크롬이 "페이지 도우미" 아래로 묶고, 만든 순서대로 보인다
 const MENU_ID = "add-link";
@@ -801,6 +803,12 @@ const OPEN_PREFIX = "open:"; // 주소 열기 메뉴의 id는 이 뒤에 주소�
 const CLIP_SEARCH = "clip-search:"; // 빈 곳의 구글 검색 (뒤에 붙일 말)
 const CLIP_OPEN = "clip-open:"; // 빈 곳의 주소 열기 (뒤에 주소)
 const CLIP_TEXT = "(복사한 글)"; // 크롬 메뉴는 고른 글(%s)만 메뉴 글에 넣어 보일 수 있어서 복사한 글 자리는 이렇게 적는다
+const FRAME_VIEW = "frame-view";
+const FRAME_SAVE = "frame-save";
+// 사진·영상 장면 메뉴는 영상·그림 위, 링크 위(네이버처럼 사진 칸 전체가 링크인 곳), 빈 곳에서 보인다. 영상이나 사진 위에 막을 덮은 사이트가
+// 많아(유튜브, 네이버 첫 화면) 그 위를 누르면 크롬은 빈 곳이나 링크로 본다. 크롬에는 메뉴를 띄우는 순간 사진·영상이 있는지 보고 숨길 틈이
+// 없어, 사진·영상이 없는 곳에도 보인다
+const FRAME_CONTEXTS = ["video", "image", "link", "page", "frame"];
 let menuItems = [];
 let menuBuild = Promise.resolve();
 
@@ -836,6 +844,8 @@ function buildMenus() {
       const items = [
         ...searchMenus(words, templates),
         { id: MENU_ID, title: "열린 탭 받기 목록에 넣기", contexts: ["link"] },
+        { id: FRAME_VIEW, title: "사진·영상 장면 새 탭에 띄우기", contexts: FRAME_CONTEXTS, documentUrlPatterns },
+        { id: FRAME_SAVE, title: "사진·영상 장면 저장", contexts: FRAME_CONTEXTS, documentUrlPatterns },
         { id: "hide-once", title: "이 부분 숨기기", contexts: HIDE_CONTEXTS, documentUrlPatterns },
         { id: "hide-always", title: "이 부분 늘 숨기기 (이 사이트에서 기억)", contexts: HIDE_CONTEXTS, documentUrlPatterns },
       ];
@@ -925,6 +935,128 @@ async function addLinkFromMenu(info, tab) {
   await inPage(showToast, [text]);
 }
 
+// 사진·영상 장면 (1.44.0) ----------------------------------------------------------
+const FRAME_ERRORS = {
+  unknown: "누른 자리를 알 수 없습니다. 페이지를 새로 고친 뒤 다시 눌러 주세요.",
+  none: "누른 자리에서 사진이나 영상을 찾지 못했습니다.",
+  empty: "영상의 화면이 아직 없습니다. 영상을 재생한 뒤 다시 눌러 주세요.",
+  black: "장면이 모두 검게 담겼습니다. 저작권 보호가 걸린 영상(넷플릭스 등)은 담을 수 없습니다.",
+  blocked: "이 사이트는 영상의 화면을 읽지 못하게 해 두어 담지 못했습니다.",
+  photo: "사진을 받지 못했습니다. 사이트가 직접 받는 것을 막아 두었을 수 있습니다.",
+};
+
+async function dataUrlOf(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${blob.type};base64,${btoa(text)}`;
+}
+
+// 사진을 받는다. 주소마다 차례로 해 보고 처음 받아진 그림을 쓴다(썸네일 안의 원본이 안 되면 썸네일). 받은 파일을 그대로 쓴다(다시 압축하지 않는다).
+// 그림인지는 종류(image/*)나 열리는지로 본다 (막힌 사이트는 그림 대신 안내 페이지를 준다)
+async function fetchPhoto(urls) {
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { credentials: "omit" });
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      let size = null;
+      try {
+        const bitmap = await createImageBitmap(blob);
+        size = [bitmap.width, bitmap.height];
+        bitmap.close();
+      } catch {
+        // SVG는 서비스 워커에서 열지 못한다. 크기를 모르는 채로 둔다
+      }
+      if (!size && !blob.type.startsWith("image/")) continue;
+      const ext = extFromMime(blob.type) ?? extFromUrl(url) ?? "jpg";
+      return { url: await dataUrlOf(blob), width: size?.[0] ?? 0, height: size?.[1] ?? 0, source: url, ext };
+    } catch {
+      // 다음 주소로
+    }
+  }
+  return null;
+}
+
+// 사이트가 영상의 화면을 읽지 못하게 했거나(다른 주소의 영상) 사진을 직접 받지 못하게 한 경우에는 탭 화면을 찍어 그 자리만 잘라 낸다.
+// 화면에 보이는 크기이고, 위에 떠 있는 것(재생 단추, 자막, 막)도 함께 담긴다. 맨 위 프레임만 (틀 안이면 틀의 자리를 모른다)
+async function cropScreen(tab, { rect: [x, y, w, h], ratio }) {
+  try {
+    const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const bitmap = await createImageBitmap(await (await fetch(shot)).blob());
+    const left = Math.max(0, Math.round(x * ratio));
+    const top = Math.max(0, Math.round(y * ratio));
+    const width = Math.min(bitmap.width, Math.round((x + w) * ratio)) - left;
+    const height = Math.min(bitmap.height, Math.round((y + h) * ratio)) - top;
+    if (width < 2 || height < 2) return null;
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext("2d").drawImage(bitmap, -left, -top);
+    return { url: await dataUrlOf(await canvas.convertToBlob({ type: "image/png" })), width, height };
+  } catch {
+    return null;
+  }
+}
+
+// 메뉴를 누른 자리의 사진이나 영상 장면: { url, width, height, title, kind: "photo" | "video", 사진이면 base·ext, 영상이면 time, 화면에서 잘라 냈으면 screen }.
+// 못 담으면 그 프레임에 까닭을 알리고 null
+async function shotFromMenu(info, tab) {
+  const found = await inMenuFrame(info, tab, grabAt, [info.srcUrl ?? ""]);
+  const title = found?.title || tab?.title || "";
+  const top = (info.frameId ?? 0) === 0;
+  if (found?.urls) {
+    const urls = photoUrls(found.urls);
+    const photo = await fetchPhoto(urls);
+    const base = originalBase(photo?.source ?? urls[0]) ?? cleanFolderName(title, "사진");
+    if (photo) return { ...photo, title, kind: "photo", base };
+    const cropped = top && (await cropScreen(tab, found));
+    if (cropped) return { ...cropped, title, kind: "photo", base, ext: "png", screen: true };
+    await inMenuFrame(info, tab, showToast, [FRAME_ERRORS.photo]);
+    return null;
+  }
+  if (found?.url) return { ...found, title, kind: "video" };
+  if (found?.error === "blocked" && top) {
+    const cropped = await cropScreen(tab, found);
+    if (cropped) return { ...found, ...cropped, title, kind: "video", screen: true };
+  }
+  await inMenuFrame(info, tab, showToast, [FRAME_ERRORS[found?.error] ?? FRAME_ERRORS.none]);
+  return null;
+}
+
+// "사진·영상 장면 저장": 다운로드 폴더의 페이지 사진/사진·영상 장면/에 받는다. 영상은 "페이지 제목_01분12.5초.png",
+// 사진은 받은 파일 그대로 원본 이름(없으면 페이지 제목)으로. 같은 이름이면 크롬이 (1)을 붙인다
+async function saveShotFromMenu(info, tab) {
+  const shot = await shotFromMenu(info, tab);
+  if (!shot) return;
+  const photo = shot.kind === "photo";
+  const filename = photo ? photoPath(shot.base, shot.ext) : framePath(shot.title, shot.time);
+  const size = shot.width ? `${shot.width}×${shot.height}` : "";
+  try {
+    await chrome.downloads.download({ url: shot.url, filename, conflictAction: "uniquify", saveAs: false });
+  } catch {
+    await inMenuFrame(info, tab, showToast, [photo ? "사진을 저장하지 못했습니다." : "장면을 저장하지 못했습니다."]);
+    return;
+  }
+  const what = photo ? "사진" : "장면";
+  const detail = [photo ? `${shot.base}.${shot.ext}` : "", size].filter(Boolean).join(" · ");
+  const how = shot.screen
+    ? ` (사이트가 ${photo ? "사진을 직접 받지" : "영상의 화면을 읽지"} 못하게 해서 화면에 보이는 크기(${size})로 담았습니다)`
+    : detail && ` (${detail})`;
+  await inMenuFrame(info, tab, showToast, [`${what}을 페이지 사진/${FRAME_FOLDER}에 저장했습니다${how}`]);
+}
+
+// "사진·영상 장면 새 탭에 띄우기": 구글 렌즈가 확장 프로그램에서 바로 올린 그림을 받지 않아서(403, 요청을 보낸 곳을 본다)
+// 확장 프로그램의 탭(frame-view.html)에 띄우고, 사용자가 그 그림을 오른쪽 클릭해 크롬의 구글 이미지 검색을 쓴다.
+// 그림은 탭이 달라고 할 때까지만 들고 있다가 한 번 넘기고 버린다(크면 수십 MB라 저장소에 두지 않는다)
+const shownFrames = new Map();
+async function viewShotFromMenu(info, tab) {
+  const shot = await shotFromMenu(info, tab);
+  if (!shot) return;
+  const id = crypto.randomUUID();
+  const label = shot.kind === "photo" ? `${shot.base}.${shot.ext}` : timeLabel(shot.time);
+  shownFrames.set(id, { url: shot.url, width: shot.width, height: shot.height, title: shot.title, label, kind: shot.kind, screen: Boolean(shot.screen) });
+  await openNextTo(chrome.runtime.getURL(`frame-view.html?id=${id}`), tab);
+}
+
 // options.clipboardText: 시험이 클립보드 대신 넣는 글 (크롬은 info, tab만 준다)
 function onMenuClick(info, tab, options = {}) {
   const id = String(info.menuItemId);
@@ -947,6 +1079,8 @@ function onMenuClick(info, tab, options = {}) {
   }
   if (id in HIDE_MENU) return hideFromMenu(info, tab);
   if (id === MENU_ID) return addLinkFromMenu(info, tab);
+  if (id === FRAME_VIEW) return viewShotFromMenu(info, tab);
+  if (id === FRAME_SAVE) return saveShotFromMenu(info, tab);
   return undefined;
 }
 chrome.contextMenus.onClicked.addListener(onMenuClick);
@@ -1038,6 +1172,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   if (message?.target === "background") {
     onStitchMessage(message);
+    return false;
+  }
+  if (message?.type === "frame-get") {
+    reply(shownFrames.get(message.id) ?? null);
+    shownFrames.delete(message.id);
     return false;
   }
   if (QUEUE_OPS[message?.type]) {

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>사진·영상 장면 · 페이지 도우미</title>
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    /* 오른쪽 클릭 메뉴 "사진·영상 장면 새 탭에 띄우기"(1.44.0)가 여는 탭. 그림 한 장을 탭에 맞춰 보인다 */
+    html { width: auto; }
+    body { margin: 0; font-size: 14px; }
+    main { padding: 14px 16px 16px; }
+    .hint { margin: 0 0 4px; font-weight: 600; }
+    .info { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
+    .note { margin: 0 0 12px; color: var(--warn); }
+    img { display: block; max-width: 100%; max-height: calc(100vh - 110px); margin: 0 auto; }
+  </style>
+  <script type="module" src="frame-view.js"></script>
+</head>
+<body>
+  <main>
+    <p class="hint" id="hint" hidden>그림을 오른쪽 클릭하고 크롬 메뉴의 구글 이미지 검색을 누르세요.</p>
+    <p class="info" id="info"></p>
+    <p class="note" id="note" hidden></p>
+    <img id="frame" alt="사진·영상 장면" hidden>
+  </main>
+</body>
+</html>
