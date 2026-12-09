@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { number } from "../shared/format.js";
 import { COVERS_NAME, COVERS_URL, REGIONS } from "./covers.js";
-import { cleanName } from "./names.js";
+import { cleanName, patternKeys, RANDOM_MAX, RANDOM_MIN } from "./names.js";
 import { PICTURE_SIZES } from "./picture.js";
 import { draggingFiles, typedName } from "./Rows.jsx";
 import { TAG_FIELDS } from "./tags.js";
@@ -9,6 +9,8 @@ import { TAG_FIELDS } from "./tags.js";
 // 틀에 쓸 수 있는 칸 이름. 태그 칸은 화면의 이름표(제목, 아티스트 …)를 그대로 쓴다
 export const NAME_KEY = "이름";
 export const NUMBER_KEY = "번호";
+// {무작위}: 해시값처럼 0~9와 a~f로 된 무작위 글자 (2026-12-09 사용자 요청. 칸 이름과 모양도 사용자가 정했다)
+export const RANDOM_KEY = "무작위";
 
 const MODES = [
   { key: "replace", label: "찾아 바꾸기" },
@@ -21,7 +23,7 @@ const MODES = [
 //   hasTags: 태그를 고칠 수 있는 파일(MP3·M4A·FLAC·WAV)이 목록에 있는지
 //   count: 체크한 파일 수, tagCount: 그 가운데 태그를 고칠 수 있는 파일 수,
 //   folderCount: 이름을 바꿀 수 있는 폴더 수 (있으면 찾아 바꾸기에서 "폴더 이름"을 고를 수 있다. 체크한 파일이 든 폴더에 적용한다)
-//   numbering: { start, digits }, onNumbering: 번호 설정을 바꿀 때
+//   numbering: { start, digits, randomLength }, onNumbering: 번호·무작위 글자 수 설정을 바꿀 때
 //   example(target, pattern): 첫 파일에 적용하면 어떻게 되는지 보여 줄 글
 //   artMax·onArtMax: 넣을 그림을 줄일 크기(0이면 그대로), suggestArtist·suggestAlbum: 앨범 아트를 찾을 때 미리 채울 검색어,
 //   region·onRegion: 앨범 아트를 찾을 곳(covers.js REGIONS의 key),
@@ -66,6 +68,8 @@ export default function Batch({
   const [to, setTo] = useState("");
   const [ignoreCase, setIgnoreCase] = useState(false);
   const [pattern, setPattern] = useState(`{${NUMBER_KEY}} {${NAME_KEY}}`);
+  // 무작위 글자 수 칸에 친 글 (두 자리를 치는 동안 범위 밖이어도 지우지 않게 따로 둔다)
+  const [lengthText, setLengthText] = useState(String(numbering.randomLength));
   const [clear, setClear] = useState(() => new Set());
   const [over, setOver] = useState(false);
   // 파일 이름에 넣을 글을 치다가 걸러 낸 글자를 알리는 말
@@ -84,7 +88,8 @@ export default function Batch({
   // 찾아 바꾸기에서는 폴더 이름도 고를 수 있다 (2026-12-01)
   const replaceTargets = folderCount ? [...targets, { key: "folder", label: "폴더 이름" }] : targets;
   const where = (current === "replace" ? replaceTargets : targets).some((item) => item.key === target) ? target : "name";
-  const tokens = [NAME_KEY, NUMBER_KEY, ...(hasTags ? TAG_FIELDS.map((field) => field.label) : [])];
+  const tokens = [NAME_KEY, NUMBER_KEY, RANDOM_KEY, ...(hasTags ? TAG_FIELDS.map((field) => field.label) : [])];
+  const usesRandom = patternKeys(pattern).includes(RANDOM_KEY);
   const reach = where === "folder" ? folderCount : where === "name" ? count : tagCount;
   // 파일·폴더 이름에 넣을 글인지
   const nameLike = where === "name" || where === "folder";
@@ -224,6 +229,24 @@ export default function Batch({
               onChange={(event) => onNumbering({ digits: Math.min(6, Math.max(1, Math.floor(Number(event.target.value) || 1))) })}
             />
           </label>
+          {usesRandom && (
+            <label>
+              무작위 글자 수
+              <input
+                type="number"
+                min={RANDOM_MIN}
+                max={RANDOM_MAX}
+                value={lengthText}
+                disabled={disabled}
+                onChange={(event) => {
+                  setLengthText(event.target.value);
+                  const value = Number(event.target.value);
+                  if (Number.isInteger(value) && value >= RANDOM_MIN && value <= RANDOM_MAX) onNumbering({ randomLength: value });
+                }}
+                onBlur={() => setLengthText(String(numbering.randomLength))}
+              />
+            </label>
+          )}
           <button type="submit" disabled={disabled || !pattern.trim() || !reach}>
             적용
           </button>
@@ -236,7 +259,7 @@ export default function Batch({
             ))}
           </p>
           <p className="rn-hint">
-            {`{${NAME_KEY}}`}은 지금 이름(확장자 빼고), {`{${NUMBER_KEY}}`}는 폴더마다 위에서부터 매기는 번호입니다.
+            {`{${NAME_KEY}}`}은 지금 이름(확장자 빼고), {`{${NUMBER_KEY}}`}는 폴더마다 위에서부터 매기는 번호, {`{${RANDOM_KEY}}`}는 해시값처럼 0~9와 a~f로 된 무작위 글자(같은 폴더에서 겹치지 않게)입니다.
             {hasTags && ` {트랙}은 "3/12"에서 번호만 두 자리(03)로 넣습니다.`}
             {sample && <b> 예: {sample}</b>}
           </p>

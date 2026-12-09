@@ -92,6 +92,15 @@ export const patternKeys = (pattern) => [...pattern.matchAll(/\{([^{}]*)\}/g)].m
 
 export const padNumber = (n, digits) => String(n).padStart(digits, "0");
 
+// 틀의 {무작위}에 넣는 글자 (2026-12-09 사용자 요청: 파일 이름을 모두 무작위 이름으로).
+// 해시값처럼 16진수(0~9, a~f)로 적는다. 처음엔 a~z와 0~9였는데 글자가 많아 인위적으로 보인다고 해서 바꿨다(같은 날).
+// 소문자만 쓰는 것은 대소문자를 가리지 않는 윈도우에서도 다른 이름이 같은 이름이 되지 않게다
+const RANDOM_CHARS = "0123456789abcdef";
+export const RANDOM_MIN = 4;
+export const RANDOM_MAX = 32;
+// 256은 16의 배수라 바이트를 16으로 나눈 나머지를 그대로 써도 글자마다 고르게 나온다
+export const randomText = (length) => Array.from(crypto.getRandomValues(new Uint8Array(length)), (byte) => RANDOM_CHARS[byte % 16]).join("");
+
 // 트랙 번호 칸("3", "3/12")에서 번호만 꺼내 두 자리로 맞춘다. 번호가 아니면 그대로
 export function trackNumber(text) {
   const match = /^\s*(\d+)/.exec(text ?? "");

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { number } from "../shared/format.js";
 import { HUB_URL } from "../shared/site.js";
-import Batch, { NAME_KEY, NUMBER_KEY } from "./Batch.jsx";
+import Batch, { NAME_KEY, NUMBER_KEY, RANDOM_KEY } from "./Batch.jsx";
 import { googleUrl, readPick, REGIONS, releaseTags, searchUrl, sourceName, tell } from "./covers.js";
 import { canRename, loadTags, renameFiles, saveTags } from "./disk.js";
 import { isImageName, kindOf, scanFolder } from "./folder.js";
 import { folderProblem, renameFolder } from "./folderMove.js";
 import { TAG_FORMAT_NAMES, tagFormat } from "./formats.js";
-import { cleanName, fillPattern, nameProblem, padNumber, patternKeys, planRenames, replaceText, safePart, splitName, tidyBase, trackNumber } from "./names.js";
+import { cleanName, fillPattern, nameProblem, padNumber, patternKeys, planRenames, RANDOM_MAX, RANDOM_MIN, randomText, replaceText, safePart, splitName, tidyBase, trackNumber } from "./names.js";
 import { fetchPicture, isCopiedBitmap, PICTURE_SIZES, preparePicture } from "./picture.js";
 import { draggingFiles, FileRow, pictureInfo, typedName } from "./Rows.jsx";
 import { sortRows } from "./sort.js";
@@ -28,13 +28,13 @@ const BIG_PICTURE = 1_000_000;
 
 // 설정: { subfolders: 고른 폴더 안의 폴더(하위 폴더)까지 읽을지, showTags: 오디오 태그 칸을 보일지,
 //   showThumbs: 그림 파일의 미리보기를 이름 앞에 보일지,
-//   start·digits: 틀의 {번호}가 시작하는 수와 자릿수,
+//   start·digits: 틀의 {번호}가 시작하는 수와 자릿수, randomLength: 틀의 {무작위} 글자 수,
 //   artMax: 넣을 그림의 긴 변이 이보다 크면 줄인다(px, 0이면 그대로. picture.js PICTURE_SIZES),
 //   coverRegion: 앨범 아트를 찾을 곳(covers.js REGIONS의 key: kr 한국 · jp 일본),
 //   coverFill: 찾은 그림을 고르면 넣을 것(picture 그림만 · all 그림과 그 음반의 앨범·아티스트·연도) }
 const COVER_FILLS = ["picture", "all"];
 function loadSettings() {
-  const settings = { subfolders: true, showTags: true, showThumbs: true, start: 1, digits: 2, artMax: 0, coverRegion: REGIONS[0].key, coverFill: COVER_FILLS[0] };
+  const settings = { subfolders: true, showTags: true, showThumbs: true, start: 1, digits: 2, randomLength: 16, artMax: 0, coverRegion: REGIONS[0].key, coverFill: COVER_FILLS[0] };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (typeof saved?.subfolders === "boolean") settings.subfolders = saved.subfolders;
@@ -42,6 +42,7 @@ function loadSettings() {
     if (typeof saved?.showThumbs === "boolean") settings.showThumbs = saved.showThumbs;
     if (Number.isInteger(saved?.start) && saved.start >= 0) settings.start = saved.start;
     if (Number.isInteger(saved?.digits) && saved.digits >= 1 && saved.digits <= 6) settings.digits = saved.digits;
+    if (Number.isInteger(saved?.randomLength) && saved.randomLength >= RANDOM_MIN && saved.randomLength <= RANDOM_MAX) settings.randomLength = saved.randomLength;
     if (PICTURE_SIZES.includes(saved?.artMax)) settings.artMax = saved.artMax;
     if (REGIONS.some((region) => region.key === saved?.coverRegion)) settings.coverRegion = saved.coverRegion;
     if (COVER_FILLS.includes(saved?.coverFill)) settings.coverFill = saved.coverFill;
@@ -122,9 +123,9 @@ function findIssues(rows, folders) {
 }
 
 // 틀의 {칸}에 넣을 값들. 파일 이름을 만들 때는 태그 값에서 이름에 못 쓰는 글자를 바꾼다
-function patternValues(row, n, digits, forName) {
+function patternValues(row, n, digits, forName, random) {
   const part = forName ? safePart : (text) => text;
-  const values = { [NAME_KEY]: baseOf(row), [NUMBER_KEY]: padNumber(n, digits) };
+  const values = { [NAME_KEY]: baseOf(row), [NUMBER_KEY]: padNumber(n, digits), [RANDOM_KEY]: random };
   for (const field of TAG_FIELDS) {
     const text = isReady(row) ? tagOf(row, field.key) : "";
     values[field.label] = part(field.key === "track" ? trackNumber(text) : text);
@@ -777,7 +778,7 @@ export default function App() {
   // 틀을 적용할 줄과 줄마다의 번호(폴더마다 위에서부터)를 정한다
   function patternPlan(target, pattern) {
     const keys = patternKeys(pattern);
-    const unknown = keys.filter((key) => key !== NAME_KEY && key !== NUMBER_KEY && !TAG_LABELS.has(key));
+    const unknown = keys.filter((key) => key !== NAME_KEY && key !== NUMBER_KEY && key !== RANDOM_KEY && !TAG_LABELS.has(key));
     const needsTags = target !== "name" || keys.some((key) => TAG_LABELS.has(key));
     const ids = targetIds();
     const numbers = new Map();
@@ -795,8 +796,26 @@ export default function App() {
     }
     return { unknown, numbers, skipped };
   }
-  const patternResult = (row, n, target, pattern) => {
-    const { text } = fillPattern(pattern, patternValues(row, n, settings.digits, target === "name"));
+  // {무작위}에 넣을 글자를 줄마다 만든다. 같은 폴더 안에서는 겹치지 않게 (4글자면 65,536가지라 파일이 많으면 겹칠 수 있다)
+  function randomsFor(numbers) {
+    const randoms = new Map();
+    const taken = new Map();
+    for (const row of rowsRef.current) {
+      if (!numbers.has(row.id)) continue;
+      if (!taken.has(row.folder)) taken.set(row.folder, new Set());
+      const used = taken.get(row.folder);
+      let text;
+      do text = randomText(settings.randomLength);
+      while (used.has(text));
+      used.add(text);
+      randoms.set(row.id, text);
+    }
+    return randoms;
+  }
+  // 보기(예:)에 쓸 무작위 글자. 화면을 다시 그릴 때마다 바뀌지 않게 글자 수가 바뀔 때만 새로 만든다
+  const sampleRandom = useMemo(() => randomText(settings.randomLength), [settings.randomLength]);
+  const patternResult = (row, n, target, pattern, random) => {
+    const { text } = fillPattern(pattern, patternValues(row, n, settings.digits, target === "name", random));
     return target === "name" ? tidyBase(text) : text.trim();
   };
 
@@ -806,9 +825,10 @@ export default function App() {
       setBatchNote(`모르는 칸이 있습니다: ${unknown.map((key) => `{${key}}`).join(" ")}`);
       return;
     }
+    const randoms = patternKeys(pattern).includes(RANDOM_KEY) ? randomsFor(numbers) : new Map();
     const count = changeRows((row) => {
       if (!numbers.has(row.id)) return row;
-      const text = patternResult(row, numbers.get(row.id), target, pattern);
+      const text = patternResult(row, numbers.get(row.id), target, pattern, randoms.get(row.id));
       if (target === "name") return text ? withBase(row, text) : row;
       return withTag(row, target, text);
     });
@@ -824,7 +844,7 @@ export default function App() {
     if (unknown.length) return "";
     const row = rowsRef.current.find((item) => numbers.has(item.id));
     if (!row) return "";
-    const text = patternResult(row, numbers.get(row.id), target, pattern);
+    const text = patternResult(row, numbers.get(row.id), target, pattern, sampleRandom);
     return target === "name" ? `${row.name} → ${text}${row.ext}` : text;
   }
 
