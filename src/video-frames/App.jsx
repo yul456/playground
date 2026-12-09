@@ -7,17 +7,18 @@ import { HUB_URL } from "../shared/site.js";
 import { clockLabel, frameName, uniqueName } from "./names.js";
 import { AMOUNT_LABELS, AMOUNTS, MIN_SCENES, detectScenes, difference, everyTimes } from "./scenes.js";
 import { EVERY_MAX, EVERY_MIN, MAX_FRAMES, readSettings, STORAGE_KEY } from "./settings.js";
-import { captureElement, captureFrame, closeVideo, openVideo, sampleRate, sampleVideo, VideoOpenError } from "./video.js";
+import { animatedType, captureElement, captureFrame, closeVideo, openAnimated, openVideo, sampleRate, sampleVideo, VideoOpenError } from "./video.js";
+import ImagePlayer from "./ImagePlayer.jsx";
 import { canPickFolder, pickSaveFolder } from "../shared/folderAccess.js";
 
 // 영상 장면 뽑기 (사용자 요청, 2026-11-20). 구글 이미지 검색(렌즈)은 영상을 받지 않아서, 영상을 장면 사진으로 만들어 검색하려고 한다.
 // - 자동으로 뽑기: 장면이 바뀔 때마다 한 장(scenes.js) 또는 몇 초마다 한 장
 // - 직접 담기: 재생기에서 원하는 장면에 멈추고 "이 장면 담기"
 // - 뽑은 그림은 페이지에 그대로 보여서, 오른쪽 클릭하면 크롬 메뉴의 구글 이미지 검색으로 바로 찾을 수 있다. 사진으로 저장도 한다
-// 영상은 이 브라우저 안에서만 다룬다 (video.js, Mediabunny)
+// 영상은 이 브라우저 안에서만 다룬다 (video.js, Mediabunny). 움직이는 GIF·WebP도 받는다 (2026-12-09 사용자 요청, ImageDecoder와 ImagePlayer.jsx)
 
-const VIDEO_NAME = /\.(mp4|m4v|mov|webm|mkv|ts|mts|m2ts|3gp|ogv)$/i;
-const isVideoFile = (file) => file.type.startsWith("video/") || VIDEO_NAME.test(file.name);
+const VIDEO_NAME = /\.(mp4|m4v|mov|webm|mkv|ts|mts|m2ts|3gp|ogv|gif|webp)$/i;
+const isMovingFile = (file) => file.type.startsWith("video/") || file.type === "image/gif" || file.type === "image/webp" || VIDEO_NAME.test(file.name);
 // 뽑을 시각의 열쇠 (같은 시각을 두 번 뽑지 않게)
 const keyOf = (t) => t.toFixed(4);
 // 화면을 그 시각보다 아주 조금 뒤로 잡는다. 시각이 화면이 시작하는 시각과 꼭 같으면 계산 오차로 앞 화면이 잡힐 수 있다
@@ -27,9 +28,10 @@ const PREVIEW_QUALITY = 92;
 const CODECS = { avc: "H.264", hevc: "HEVC(H.265)", vp8: "VP8", vp9: "VP9", av1: "AV1" };
 
 const OPEN_ERRORS = {
-  format: "영상 파일로 읽지 못했습니다. MP4·MOV·WebM·MKV 영상을 골라 주세요.",
+  format: "영상 파일로 읽지 못했습니다. MP4·MOV·WebM·MKV 영상이나 움직이는 GIF·WebP를 골라 주세요.",
   "no-video": "이 파일에는 영상이 없습니다.",
   read: "영상을 읽다가 오류가 났습니다.",
+  image: "이 브라우저는 GIF·WebP를 장면으로 풀지 못합니다. 크롬이나 엣지에서 열어 주세요.",
 };
 
 function loadSettings() {
@@ -54,7 +56,7 @@ async function droppedVideo(event) {
   const items = [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === "file");
   for (const item of items) {
     const file = item.getAsFile();
-    if (!file || !isVideoFile(file)) continue;
+    if (!file || !isMovingFile(file)) continue;
     const handle = await item.getAsFileSystemHandle?.().catch(() => null);
     return { file, handle: handle?.kind === "file" ? handle : null };
   }
@@ -66,7 +68,7 @@ export default function App() {
   const [settings, setSettings] = useState(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  // 고른 영상: { name, size, url(재생기 주소), handle, opening, info: { start, duration, width, height, codec, fps, decodable } }
+  // 고른 영상: { name, size, url(재생기 주소), handle, image(움직이는 GIF·WebP), opening, info: { start, duration, width, height, codec, fps, decodable } }
   const [video, setVideo] = useState(null);
   // 쓰기를 막아 둔 브라우저인지 (알게 되면 저장할 폴더를 묻지 않고 다운로드로 받는다. shared/folderAccess.js)
   const [writeBlocked, setWriteBlocked] = useState(false);
@@ -295,21 +297,25 @@ export default function App() {
 
   async function openFile(file, handle = null) {
     if (!file) return;
-    if (!isVideoFile(file)) {
-      setNotice("영상 파일을 골라 주세요.");
+    if (!isMovingFile(file)) {
+      setNotice("영상이나 움직이는 GIF·WebP 파일을 골라 주세요.");
       return;
     }
     if (saving) return;
     forgetVideo();
+    // GIF·WebP는 <video>가 틀지 못해 재생기를 바꾼다 (이름이 아니라 파일 앞부분으로 본다)
+    const asked = runRef.current;
+    const imageType = await animatedType(file).catch(() => null);
+    if (asked !== runRef.current) return;
     const url = URL.createObjectURL(file);
     urlRef.current = url;
     setPlayable(true);
-    setVideo({ name: file.name, size: file.size, url, handle, opening: true, info: null });
+    setVideo({ name: file.name, size: file.size, url, handle, image: Boolean(imageType), opening: true, info: null });
     setScan({ state: "idle", progress: 0 });
     const run = runRef.current;
     let opened;
     try {
-      opened = await openVideo(file);
+      opened = imageType ? await openAnimated(file, imageType) : await openVideo(file);
     } catch (err) {
       if (run !== runRef.current) return;
       setVideo((old) => old && { ...old, opening: false });
@@ -338,7 +344,12 @@ export default function App() {
       try {
         const [handle] = await window.showOpenFilePicker({
           id: "video-frames-open",
-          types: [{ description: "영상", accept: { "video/*": [".mp4", ".m4v", ".mov", ".webm", ".mkv", ".ts", ".mts", ".m2ts", ".3gp"] } }],
+          types: [
+            {
+              description: "영상·움직이는 그림",
+              accept: { "video/*": [".mp4", ".m4v", ".mov", ".webm", ".mkv", ".ts", ".mts", ".m2ts", ".3gp"], "image/gif": [".gif"], "image/webp": [".webp"] },
+            },
+          ],
         });
         openFile(await handle.getFile(), handle);
       } catch (err) {
@@ -366,6 +377,10 @@ export default function App() {
     const el = playerRef.current;
     if (!el) return;
     el.pause();
+    if (el.stepFrame) {
+      el.stepFrame(direction);
+      return;
+    }
     const fps = openedRef.current?.fps || 30;
     const end = Number.isFinite(el.duration) ? el.duration : Infinity;
     el.currentTime = Math.max(0, Math.min(end, el.currentTime + direction / fps));
@@ -410,7 +425,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return;
+      if (event.target instanceof HTMLElement && event.target.closest('input:not([type="range"]), textarea, select')) return;
       if (event.key === ",") step(-1);
       else if (event.key === ".") step(1);
       else return;
@@ -557,7 +572,7 @@ export default function App() {
       <header>
         <h1>영상 장면 뽑기</h1>
         <p className="subtitle">
-          영상에서 장면이 바뀔 때마다 한 장씩 뽑아 보여 줍니다. 원하는 장면은 재생하다 멈추고 직접 담을 수 있습니다. 뽑은 그림을 오른쪽
+          영상에서 장면이 바뀔 때마다 한 장씩 뽑아 보여 줍니다. 원하는 장면은 재생하다 멈추고 직접 담을 수 있습니다. 움직이는 GIF·WebP도 장면마다 풀어 같은 방법으로 뽑습니다. 뽑은 그림을 오른쪽
           클릭하면 크롬 메뉴의 구글 이미지 검색(렌즈)으로 그 장면을 찾을 수 있고, 사진으로 저장할 수도 있습니다. 영상은 이 PC 밖으로 나가지
           않고 브라우저 안에서만 다룹니다.
         </p>
@@ -571,7 +586,7 @@ export default function App() {
           <input
             ref={fileInput}
             type="file"
-            accept="video/*,.mkv,.ts,.mts,.m2ts"
+            accept="video/*,.mkv,.ts,.mts,.m2ts,image/gif,image/webp,.gif,.webp"
             hidden
             onChange={(event) => {
               const file = event.target.files?.[0];
@@ -580,7 +595,7 @@ export default function App() {
             }}
           />
         </div>
-        <p className="vf-hint">영상을 이 화면에 끌어다 놓아도 됩니다. 크롬이 푸는 영상(MP4·MOV·WebM 등)이면 됩니다.</p>
+        <p className="vf-hint">영상을 이 화면에 끌어다 놓아도 됩니다. 크롬이 푸는 영상(MP4·MOV·WebM 등)과 움직이는 GIF·WebP면 됩니다.</p>
         {notice && (
           <p className="vf-notice" role="alert">
             {notice}
@@ -594,7 +609,9 @@ export default function App() {
             <h2 className="vf-name">{video.name}</h2>
             <span className="vf-muted">{infoLine}</span>
           </div>
-          {playable ? (
+          {video.image ? (
+            <ImagePlayer key={video.url} ref={playerRef} source={video.info ? openedRef.current : null} onTime={setNow} />
+          ) : playable ? (
             <video
               ref={playerRef}
               className="vf-player"

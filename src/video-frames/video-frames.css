@@ -59,3 +59,10 @@
   .vf-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .vf-shot { height: 110px; }
 }
+
+/* 움직이는 GIF·WebP의 재생기 (ImagePlayer.jsx) */
+.vf-player-image { object-fit: contain; cursor: pointer; }
+.vf-player-wait { display: grid; place-items: center; aspect-ratio: 16 / 9; color: #fff; }
+.vf-image-bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.vf-image-bar button { padding: 6px 12px; }
+.vf-image-bar input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
