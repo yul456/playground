@@ -174,6 +174,13 @@ const FEATURES = [
     title: "글 비교",
     description: "글 두 개를 붙여 넣으면 달라진 줄과 글자를 표시합니다. 나란히 또는 한 줄로 봅니다.",
   },
+  {
+    path: "doc-view/",
+    group: "파일·글",
+    icon: "📄",
+    title: "문서 보기",
+    description: "한글(HWP·HWPX), 워드(DOCX), 엑셀(XLSX) 파일을 프로그램 없이 봅니다. 파일은 이 컴퓨터 밖으로 나가지 않습니다.",
+  },
 ];
 
 export default function App() {

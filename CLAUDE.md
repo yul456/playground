@@ -37,6 +37,7 @@ React + Vite 멀티 페이지 앱. 기능마다 `<기능>/index.html` + `src/<�
 | 오디오 자르기 · 오디오 형식 바꾸기 | `src/audio-cut/` · `src/audio-convert/`의 `CLAUDE.md` |
 | 파일 이름 바꾸기 | `src/rename/CLAUDE.md` |
 | JSON 보기 · 글 비교 | `src/json/` · `src/diff/`의 `CLAUDE.md` |
+| 문서 보기 (한글 HWP·HWPX, 워드 DOCX, 엑셀 XLSX) | `src/doc-view/CLAUDE.md` |
 | 페이지 도우미(확장 프로그램 `extensions/photo-saver/`, 안내 페이지 `src/photo-saver/`) | `extensions/CLAUDE.md` (확장 프로그램 폴더 안에 두면 ZIP에 들어가서 한 단계 위에 둔다. 안내 페이지만 고칠 때도 이것을 읽는다) |
 
 여러 기능이 함께 쓰는 `src/shared/`의 코드는 그것을 처음 만든 기능 쪽에 경위가 적혀 있다.

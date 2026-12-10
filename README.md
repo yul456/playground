@@ -27,6 +27,7 @@
 - 파일 이름 바꾸기: https://yul456.github.io/playground/rename/
 - JSON 보기: https://yul456.github.io/playground/json/
 - 글 비교: https://yul456.github.io/playground/diff/
+- 문서 보기: https://yul456.github.io/playground/doc-view/
 
 ## 실행
 
@@ -71,6 +72,7 @@ audio-convert/index.html 오디오 형식 바꾸기 입구
 rename/index.html       파일 이름 바꾸기 입구
 json/index.html         JSON 보기 입구
 diff/index.html         글 비교 입구
+doc-view/index.html     문서 보기 입구
 extensions/
   photo-saver/          페이지 도우미 크롬 확장 프로그램(1.18.0까지 이름은 페이지 사진 받기). 빌드 없이 이 폴더째 설치한다
 src/
@@ -119,6 +121,7 @@ src/
   gif/                  움짤 만들기 (GIF 파일을 만드는 gifEncode.js, 영상의 화면을 읽는 video.js)
   screen-record/        화면 녹화 (형식·화면 공유 조건·이름 규칙 record.js, 녹화한 파일 다시 담기 tidy.js)
   diff/                 글 비교 (줄·글자 단위로 견주고 접을 줄을 정하는 diff.js)
+  doc-view/             문서 보기 (종류마다 따로 받는 보기 HwpView.jsx·WordView.jsx·ExcelView.jsx, 엑셀 파일 읽기 xlsx.js)
 scripts/
   zip-folder.mjs        폴더를 ZIP으로 묶는다 (vite.config.js가 확장 프로그램 ZIP을 만들 때 쓴다)
   check-copies.mjs      확장 프로그램이 복사해 쓰는 파일(png.js, imageInfo.js)이 원본과 같은지 검사 (npm run check에서 돈다)
@@ -152,6 +155,7 @@ vite.config.js          기준 경로(/playground/), 포트, 기능 페이지 �
 | 움짤 만들기 | `src/gif/`, `gif/` | `mediabunny` (영상의 화면 읽기, 영상을 고를 때 받음). GIF 파일은 패키지 없이 자체 코드 `gifEncode.js`로 만든다 |
 | 화면 녹화 | `src/screen-record/`, `screen-record/` | `mediabunny` (녹화한 파일을 다시 압축하지 않고 다시 담아 길이·찾아가기 표를 넣기, 녹화가 끝날 때 받음). 녹화는 브라우저의 `getDisplayMedia`와 `MediaRecorder` |
 | 글 비교 | `src/diff/`, `diff/` | 없음 (자체 코드 `diff.js`로 견준다) |
+| 문서 보기 | `src/doc-view/`, `doc-view/` | `@rhwp/core` (한글 HWP·HWPX를 쪽마다 SVG로 그리는 Rust·WASM 엔진, MIT, 한글 파일을 처음 열 때 받음), `docx-preview` (워드 DOCX를 HTML로 그림, Apache-2.0, 워드 파일을 열 때 받음), `jszip` (DOCX·XLSX의 ZIP 풀기, MIT 또는 GPL-3.0 가운데 MIT로 씀), `numfmt` (엑셀의 숫자·날짜 형식, MIT). 엑셀 XLSX는 자체 코드 `xlsx.js`가 jszip·numfmt로 읽는다 |
 | 페이지 도우미 | `extensions/photo-saver/`, `src/photo-saver/`, `photo-saver/` | 없음 (확장 프로그램은 빌드 없이 쓰는 자바스크립트, 이어 붙이기는 `src/stitch/png.js`와 `src/shared/imageInfo.js` 복사본을 쓰고, ZIP은 Node 내장 zlib로 묶음) |
 
 새 패키지를 추가하면 위 표에 어느 기능이 쓰는지 적어 둡니다. 기능을 분리할 때 옮길 패키지를 고르는 기준이 됩니다.

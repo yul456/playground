@@ -1,0 +1,44 @@
+/* 문서의 쪽(A4 폭 794px)과 넓은 시트가 들어가게 다른 페이지보다 넓게 쓴다 */
+.docview-page { max-width: 1100px; }
+.docview-page.dragging { outline: 3px dashed var(--accent); outline-offset: -8px; border-radius: 16px; }
+
+.docview-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.docview-name { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.docview-note { flex-basis: 100%; margin: 0; color: #b45309; }
+@media (prefers-color-scheme: dark) {
+  .docview-note { color: #f5b55f; }
+}
+
+/* 문서를 놓는 자리. 흰 종이가 잘 보이게 회색 바탕에 놓는다 */
+.docview-stage { min-width: 0; padding: 16px; border-radius: 16px; background: #dfe3e8; overflow-x: auto; }
+@media (prefers-color-scheme: dark) {
+  .docview-stage { background: #2a3644; }
+}
+.docview-status { margin: 0 0 12px; color: var(--muted); }
+.docview-stage > :last-child { margin-bottom: 0; }
+
+/* 한글: 쪽 그림(SVG)을 쪽 크기대로, 화면이 좁으면 줄여서 보인다 */
+.docview-sheet { width: fit-content; max-width: 100%; margin: 0 auto 16px; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
+.docview-sheet svg { display: block; max-width: 100%; height: auto; }
+.docview-password { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.docview-password input { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.docview-password p { flex-basis: 100%; margin: 0; color: #dc2626; }
+
+/* 워드: docx-preview가 쪽 둘레에 두는 회색 판 대신 이 페이지의 바탕을 쓴다 */
+.docview-word .docx-wrapper { padding: 0; background: transparent; align-items: safe center; }
+.docview-word .docx-wrapper > section.docx { margin-bottom: 16px; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
+
+/* 엑셀 */
+.docview-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.docview-tabs button { padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); }
+.docview-tabs button[aria-selected="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+/* 표는 종이처럼 늘 흰 바탕에 검은 글자(엑셀의 색이 흰 바탕을 전제로 한다) */
+.docview-grid { max-height: 75vh; overflow: auto; border: 1px solid #c0c4ca; background: #fff; }
+.docview-grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; color: #000; font-family: "맑은 고딕", "Malgun Gothic", sans-serif; font-size: 11pt; line-height: 1.2; }
+.docview-grid td { padding: 0 3px; overflow-wrap: anywhere; text-overflow: clip; }
+.docview-grid th { position: sticky; padding: 0 4px; border-right: 1px solid #c0c4ca; border-bottom: 1px solid #c0c4ca; background: #eef0f3; color: #444; font: 12px/1.2 -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif; text-align: center; }
+.docview-grid thead th { top: 0; z-index: 2; height: 22px; }
+.docview-grid tbody th { left: 0; z-index: 1; }
+.docview-grid thead th:first-child { left: 0; z-index: 3; }
+.docview-more { margin-top: 12px; }
+.docview-grid + .docview-status, .docview-more + .docview-status { margin-top: 12px; }
